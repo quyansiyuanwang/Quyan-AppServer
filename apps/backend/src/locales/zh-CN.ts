@@ -359,6 +359,8 @@ const zhCN = {
     notFoundByIp: "IP {{ip}} 不在黑名单中",
   },
   relay: {
+    pricingApplicationPriceInvalid: "价格不得超过 {{max}}，且最多保留 {{scale}} 位小数",
+    pricingApplicationConflict: "模型已存在、您已提交同名待审核申请，或该申请已被处理，请刷新后重试。",
     aiRequestLogInvalidCursor: "AI 请求日志的分页游标或内容位置无效",
     aiRequestLogNotFound: "AI 请求日志不存在",
     channelDeleted: "渠道删除成功",

@@ -1,5 +1,13 @@
 # Relay settings
 
+## Clone prices and review model pricing applications
+
+Choose **Clone** in the actions column under **Allowed models and pricing**, or on its mobile card, to create an editable local draft. The copy retains the request model ID, billing method, prices, cache multipliers and supported protocols. Its model name receives an unused `-copy` suffix. Edit the name and request model ID as needed, then use the page save button to apply it. Editing the copy does not change the source row. Save the draft before leaving the page.
+
+Administrators with `model_pricing:read` can browse the paginated **Model pricing applications** section in relay settings, initially filtered to pending applications. Administrators with `model_pricing:update` can compare the proposal, edit the final configuration and choose **Approve and add model**. Approval immediately creates one global pricing entry and completes the review. Rejecting an application requires a reason. Existing step-up verification, replay protection and IAM resource authorization apply; approval also requires permission to create the target model.
+
+Resolve unsaved settings before approval: cancel the review and save first, or discard changes and continue. After approval, the page reloads its price list to avoid overwriting the approved model with an older whole-list draft. If another administrator has already created the same model name, approval reports a conflict and leaves the application pending. Completed reviews cannot be processed again.
+
 This page manages two kinds of relay configuration:
 
 - relay-wide behavior such as queues, monitor mappings, global multipliers, and model pricing

@@ -515,56 +515,13 @@
                 :closable="false"
                 :title="i18ns.t('relay.apiKeyReplaceHelp')"
               />
-              <div class="relay-upstream-model-probe">
-                <div class="relay-upstream-model-probe__toolbar">
-                  <el-button
-                    size="small"
-                    :loading="upstreamModelProbeLoading.openai"
-                    @click="probeUpstreamModels('openai')"
-                  >
-                    {{ i18ns.t('relay.discoverModels') }}
-                  </el-button>
-                  <span
-                    v-if="upstreamModelProbeResults.openai.length"
-                    class="text-[#909399] text-xs"
-                  >
-                    {{
-                      i18ns.t('relay.discoveredModelCount', {
-                        count: upstreamModelProbeResults.openai.length,
-                      })
-                    }}
-                  </span>
-                </div>
-                <div
-                  v-if="upstreamModelProbeResults.openai.length"
-                  class="relay-upstream-model-probe__results"
-                >
-                  <el-checkbox-group v-model="selectedUpstreamProbeModels.openai">
-                    <el-checkbox
-                      v-for="model in upstreamModelProbeResults.openai"
-                      :key="model.id"
-                      :value="model.pricingModel || model.id"
-                      :disabled="!model.matched"
-                    >
-                      <span>{{ model.id }}</span>
-                      <el-tag v-if="model.matched" size="small" type="success">{{
-                        model.pricingModel
-                      }}</el-tag>
-                      <el-tag v-else size="small" type="info">{{
-                        i18ns.t('relay.unmatchedModel')
-                      }}</el-tag>
-                    </el-checkbox>
-                  </el-checkbox-group>
-                  <el-button
-                    size="small"
-                    type="success"
-                    :disabled="!selectedUpstreamProbeModels.openai.length"
-                    @click="addUpstreamProbeModels('openai')"
-                  >
-                    {{ i18ns.t('relay.addMatchedModels') }}
-                  </el-button>
-                </div>
-              </div>
+              <ChannelModelDiscovery
+                :loading="upstreamModelProbeLoading.openai"
+                :models="upstreamModelProbeResults.openai"
+                v-model:selected="selectedUpstreamProbeModels.openai"
+                @probe="probeUpstreamModels('openai')"
+                @add="addUpstreamProbeModels('openai')"
+              />
             </div>
           </el-form-item>
         </template>
@@ -601,56 +558,13 @@
                 :closable="false"
                 :title="i18ns.t('relay.apiKeyReplaceHelp')"
               />
-              <div class="relay-upstream-model-probe">
-                <div class="relay-upstream-model-probe__toolbar">
-                  <el-button
-                    size="small"
-                    :loading="upstreamModelProbeLoading.anthropic"
-                    @click="probeUpstreamModels('anthropic')"
-                  >
-                    {{ i18ns.t('relay.discoverModels') }}
-                  </el-button>
-                  <span
-                    v-if="upstreamModelProbeResults.anthropic.length"
-                    class="text-[#909399] text-xs"
-                  >
-                    {{
-                      i18ns.t('relay.discoveredModelCount', {
-                        count: upstreamModelProbeResults.anthropic.length,
-                      })
-                    }}
-                  </span>
-                </div>
-                <div
-                  v-if="upstreamModelProbeResults.anthropic.length"
-                  class="relay-upstream-model-probe__results"
-                >
-                  <el-checkbox-group v-model="selectedUpstreamProbeModels.anthropic">
-                    <el-checkbox
-                      v-for="model in upstreamModelProbeResults.anthropic"
-                      :key="model.id"
-                      :value="model.pricingModel || model.id"
-                      :disabled="!model.matched"
-                    >
-                      <span>{{ model.id }}</span>
-                      <el-tag v-if="model.matched" size="small" type="success">{{
-                        model.pricingModel
-                      }}</el-tag>
-                      <el-tag v-else size="small" type="info">{{
-                        i18ns.t('relay.unmatchedModel')
-                      }}</el-tag>
-                    </el-checkbox>
-                  </el-checkbox-group>
-                  <el-button
-                    size="small"
-                    type="success"
-                    :disabled="!selectedUpstreamProbeModels.anthropic.length"
-                    @click="addUpstreamProbeModels('anthropic')"
-                  >
-                    {{ i18ns.t('relay.addMatchedModels') }}
-                  </el-button>
-                </div>
-              </div>
+              <ChannelModelDiscovery
+                :loading="upstreamModelProbeLoading.anthropic"
+                :models="upstreamModelProbeResults.anthropic"
+                v-model:selected="selectedUpstreamProbeModels.anthropic"
+                @probe="probeUpstreamModels('anthropic')"
+                @add="addUpstreamProbeModels('anthropic')"
+              />
             </div>
           </el-form-item>
         </template>
@@ -687,56 +601,13 @@
                 :closable="false"
                 :title="i18ns.t('relay.apiKeyReplaceHelp')"
               />
-              <div class="relay-upstream-model-probe">
-                <div class="relay-upstream-model-probe__toolbar">
-                  <el-button
-                    size="small"
-                    :loading="upstreamModelProbeLoading.gemini"
-                    @click="probeUpstreamModels('gemini')"
-                  >
-                    {{ i18ns.t('relay.discoverModels') }}
-                  </el-button>
-                  <span
-                    v-if="upstreamModelProbeResults.gemini.length"
-                    class="text-[#909399] text-xs"
-                  >
-                    {{
-                      i18ns.t('relay.discoveredModelCount', {
-                        count: upstreamModelProbeResults.gemini.length,
-                      })
-                    }}
-                  </span>
-                </div>
-                <div
-                  v-if="upstreamModelProbeResults.gemini.length"
-                  class="relay-upstream-model-probe__results"
-                >
-                  <el-checkbox-group v-model="selectedUpstreamProbeModels.gemini">
-                    <el-checkbox
-                      v-for="model in upstreamModelProbeResults.gemini"
-                      :key="model.id"
-                      :value="model.pricingModel || model.id"
-                      :disabled="!model.matched"
-                    >
-                      <span>{{ model.id }}</span>
-                      <el-tag v-if="model.matched" size="small" type="success">{{
-                        model.pricingModel
-                      }}</el-tag>
-                      <el-tag v-else size="small" type="info">{{
-                        i18ns.t('relay.unmatchedModel')
-                      }}</el-tag>
-                    </el-checkbox>
-                  </el-checkbox-group>
-                  <el-button
-                    size="small"
-                    type="success"
-                    :disabled="!selectedUpstreamProbeModels.gemini.length"
-                    @click="addUpstreamProbeModels('gemini')"
-                  >
-                    {{ i18ns.t('relay.addMatchedModels') }}
-                  </el-button>
-                </div>
-              </div>
+              <ChannelModelDiscovery
+                :loading="upstreamModelProbeLoading.gemini"
+                :models="upstreamModelProbeResults.gemini"
+                v-model:selected="selectedUpstreamProbeModels.gemini"
+                @probe="probeUpstreamModels('gemini')"
+                @add="addUpstreamProbeModels('gemini')"
+              />
             </div>
           </el-form-item>
         </template>
@@ -823,166 +694,11 @@
         </div>
       </el-form-item>
 
-      <template v-if="channelForm.channelType !== 'automatic-proxy-pool'">
-        <el-divider content-position="left">{{ i18ns.t('relay.timeRules') }}</el-divider>
-        <el-form-item label="">
-          <div class="flex flex-col gap-2 w-full">
-            <el-button size="small" @click="openAddTimeRule">{{
-              i18ns.t('relay.timeRuleAdd')
-            }}</el-button>
-            <template v-if="isDesktop">
-              <el-table :data="channelForm.timePeriodMultipliers" size="small" max-height="300">
-                <el-table-column
-                  prop="name"
-                  :label="i18ns.t('relay.timeRuleName')"
-                  min-width="100"
-                />
-                <el-table-column :label="i18ns.t('relay.timeRuleDays')" min-width="120">
-                  <template #default="{ row }">
-                    {{ row.holidayMode === 'only' ? '' : formatTimeRuleDays(row.dayOfWeek) }} ·
-                    {{ formatTimeRuleHolidayMode(row.holidayMode) }}
-                  </template>
-                </el-table-column>
-                <el-table-column :label="i18ns.t('relay.timeRuleTimeRange')" min-width="120">
-                  <template #default="{ row }">{{
-                    row.allDay
-                      ? i18ns.t('relay.timeRuleAllDay')
-                      : `${row.startTime} - ${row.endTime}`
-                  }}</template>
-                </el-table-column>
-                <el-table-column :label="i18ns.t('relay.timeRuleMultiplier')" width="80">
-                  <template #default="{ row }">
-                    <el-tag :type="row.multiplier >= 1 ? 'warning' : 'success'" size="small"
-                      >{{ row.multiplier }}x</el-tag
-                    >
-                  </template>
-                </el-table-column>
-                <el-table-column :label="i18ns.t('relay.timeRuleEnabled')" width="70">
-                  <template #default="{ row }">
-                    <el-switch v-model="row.enabled" size="small" />
-                  </template>
-                </el-table-column>
-                <el-table-column :label="i18ns.t('actions')" width="140" fixed="right">
-                  <template #default="{ $index }">
-                    <el-button size="small" @click="openEditTimeRule($index)">{{
-                      i18ns.t('edit')
-                    }}</el-button>
-                    <el-button size="small" type="danger" @click="removeTimeRule($index)">{{
-                      i18ns.t('delete')
-                    }}</el-button>
-                  </template>
-                </el-table-column>
-              </el-table>
-            </template>
-            <template v-else>
-              <div
-                v-for="(rule, idx) in channelForm.timePeriodMultipliers"
-                :key="idx"
-                class="mobile-card time-rule-card"
-              >
-                <div class="flex justify-between items-center">
-                  <span class="font-medium">{{ rule.name }}</span>
-                  <el-switch v-model="rule.enabled" size="small" />
-                </div>
-                <div class="text-sm text-[#909399] mt-1">
-                  {{ rule.holidayMode === 'only' ? '' : formatTimeRuleDays(rule.dayOfWeek) }} ·
-                  {{ formatTimeRuleHolidayMode(rule.holidayMode) }} ·
-                  {{
-                    rule.allDay
-                      ? i18ns.t('relay.timeRuleAllDay')
-                      : `${rule.startTime} - ${rule.endTime}`
-                  }}
-                </div>
-                <div class="flex justify-between items-center mt-1">
-                  <el-tag :type="rule.multiplier >= 1 ? 'warning' : 'success'" size="small"
-                    >{{ rule.multiplier }}x</el-tag
-                  >
-                  <div class="flex gap-1">
-                    <el-button size="small" @click="openEditTimeRule(idx)">{{
-                      i18ns.t('edit')
-                    }}</el-button>
-                    <el-button size="small" type="danger" @click="removeTimeRule(idx)">{{
-                      i18ns.t('delete')
-                    }}</el-button>
-                  </div>
-                </div>
-              </div>
-            </template>
-          </div>
-        </el-form-item>
-      </template>
-
-      <template v-if="channelForm.channelType !== 'automatic-proxy-pool'">
-        <el-divider content-position="left">{{ i18ns.t('relay.contextRules') }}</el-divider>
-        <el-form-item label="">
-          <div class="flex flex-col gap-2 w-full">
-            <div class="flex flex-wrap items-center gap-2">
-              <el-button
-                size="small"
-                @click="
-                  channelForm.contextLengthMultipliers.push({
-                    name: '',
-                    enabled: true,
-                    minTokens: 0,
-                    multiplier: 1,
-                  })
-                "
-                >{{ i18ns.t('relay.contextRuleAdd') }}</el-button
-              >
-              <span class="text-xs text-[#909399]">{{ i18ns.t('relay.contextRuleQuickAdd') }}</span>
-              <el-button
-                v-for="preset in contextLengthPresets"
-                :key="preset.minTokens"
-                size="small"
-                :disabled="hasContextLengthRule(preset.minTokens)"
-                @click="addContextLengthRule(preset)"
-              >
-                {{ preset.name }}
-              </el-button>
-            </div>
-            <el-table :data="channelForm.contextLengthMultipliers" size="small" max-height="260">
-              <el-table-column :label="i18ns.t('relay.contextRuleName')" min-width="140">
-                <template #default="{ row }"><el-input v-model="row.name" size="small" /></template>
-              </el-table-column>
-              <el-table-column :label="i18ns.t('relay.contextRuleMinTokens')" min-width="150">
-                <template #default="{ row }"
-                  ><el-input-number
-                    v-model="row.minTokens"
-                    :min="0"
-                    :step="1000"
-                    :precision="0"
-                    size="small"
-                /></template>
-              </el-table-column>
-              <el-table-column :label="i18ns.t('relay.contextRuleMultiplier')" min-width="120">
-                <template #default="{ row }"
-                  ><el-input-number
-                    v-model="row.multiplier"
-                    :min="0.01"
-                    :step="0.01"
-                    :precision="6"
-                    size="small"
-                /></template>
-              </el-table-column>
-              <el-table-column :label="i18ns.t('relay.timeRuleEnabled')" width="76">
-                <template #default="{ row }"
-                  ><el-switch v-model="row.enabled" size="small"
-                /></template>
-              </el-table-column>
-              <el-table-column :label="i18ns.t('actions')" width="72" fixed="right">
-                <template #default="{ $index }"
-                  ><el-button
-                    size="small"
-                    type="danger"
-                    @click="channelForm.contextLengthMultipliers.splice($index, 1)"
-                    >{{ i18ns.t('delete') }}</el-button
-                  ></template
-                >
-              </el-table-column>
-            </el-table>
-          </div>
-        </el-form-item>
-      </template>
+      <ChannelMultiplierRulesEditor
+        v-if="channelForm.channelType !== 'automatic-proxy-pool'"
+        v-model:time-rules="channelForm.timePeriodMultipliers"
+        v-model:context-rules="channelForm.contextLengthMultipliers"
+      />
     </el-form>
     <template #footer>
       <div class="relay-channel-editor-drawer__footer">
@@ -1691,6 +1407,8 @@ import { useRouter } from 'vue-router'
 import { Delete, Rank, Top } from '@element-plus/icons-vue'
 import Sortable from 'sortablejs'
 import ModelMappingEditor from '@/components/relay/ModelMappingEditor.vue'
+import ChannelModelDiscovery from '@/components/relay/ChannelModelDiscovery.vue'
+import ChannelMultiplierRulesEditor from '@/components/relay/ChannelMultiplierRulesEditor.vue'
 import RelayProviderShareEditor from '../../components/RelayProviderShareEditor.vue'
 import RelayForwardedHeadersEditor from './RelayForwardedHeadersEditor.vue'
 import { i18ns } from '@/locales'
@@ -1746,11 +1464,8 @@ const {
   movePoolMemberToEdge,
   removePoolMember,
   filteredModelNames,
-  openAddTimeRule,
   formatTimeRuleDays,
   formatTimeRuleHolidayMode,
-  openEditTimeRule,
-  removeTimeRule,
   channelSaving,
   handleSaveChannel,
   resetRoutingConfigToRecommended,
@@ -1835,27 +1550,6 @@ const automaticPoolHealth = computed(() => {
   const health = channelHealth.value
   return health && 'members' in health ? health : null
 })
-
-const contextLengthPresets = [
-  { name: '128K', minTokens: 128_000 },
-  { name: '256K', minTokens: 256_000 },
-  { name: '512K', minTokens: 512_000 },
-  { name: '1M', minTokens: 1_024_000 },
-]
-
-const hasContextLengthRule = (minTokens: number) =>
-  channelForm.value.contextLengthMultipliers.some((rule) => rule.minTokens === minTokens)
-
-const addContextLengthRule = (preset: (typeof contextLengthPresets)[number]) => {
-  if (hasContextLengthRule(preset.minTokens)) return
-  channelForm.value.contextLengthMultipliers.push({
-    name: preset.name,
-    enabled: true,
-    minTokens: preset.minTokens,
-    multiplier: 1,
-  })
-  channelForm.value.contextLengthMultipliers.sort((left, right) => left.minTokens - right.minTokens)
-}
 
 const standardChannelHealth = computed(() => {
   const health = channelHealth.value

@@ -100,6 +100,7 @@ const mountView = () =>
   mount(RelayChannelProviderView, {
     global: {
       stubs: {
+        ModelPricingApplicationsPanel: true,
         'el-card': slotStub('ElCard'),
         'el-table': ElTableStub,
         'el-table-column': ElTableColumnStub,
@@ -176,8 +177,18 @@ describe('RelayChannelProviderView', () => {
 
   it('loads all configured models for channel submission', async () => {
     getModelPricingMock.mockResolvedValue([
-      { model: 'gpt-4o', supportedFormats: 'openai-chat-completions' },
-      { model: 'claude-3-7-sonnet', supportedFormats: 'openai-chat-completions' },
+      {
+        model: 'gpt-4o',
+        inputPrice: 1,
+        outputPrice: 2,
+        supportedFormats: 'openai-chat-completions',
+      },
+      {
+        model: 'claude-3-7-sonnet',
+        inputPrice: 3,
+        outputPrice: 4,
+        supportedFormats: 'openai-chat-completions',
+      },
     ])
 
     const wrapper = mountView()
@@ -186,8 +197,12 @@ describe('RelayChannelProviderView', () => {
     expect(getModelPricingMock).toHaveBeenCalledOnce()
     const drawer = wrapper.findComponent({ name: 'RelayStandaloneChannelDrawer' })
     expect(drawer.props('modelOptions')).toEqual([
-      { value: 'gpt-4o', label: 'gpt-4o' },
-      { value: 'claude-3-7-sonnet', label: 'claude-3-7-sonnet' },
+      { value: 'gpt-4o', label: 'gpt-4o', detail: '1 / 2 曲 / 百万 token（输入 / 输出）' },
+      {
+        value: 'claude-3-7-sonnet',
+        label: 'claude-3-7-sonnet',
+        detail: '3 / 4 曲 / 百万 token（输入 / 输出）',
+      },
     ])
   })
 })

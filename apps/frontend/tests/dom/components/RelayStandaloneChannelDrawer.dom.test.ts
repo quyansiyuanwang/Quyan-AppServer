@@ -2,7 +2,9 @@
 import { defineComponent, h, reactive, ref } from 'vue'
 import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
-import HolidayRuleFields from '@/components/relay/HolidayRuleFields.vue'
+import ChannelMultiplierRulesEditor from '@/components/relay/ChannelMultiplierRulesEditor.vue'
+import ChannelModelDiscovery from '@/components/relay/ChannelModelDiscovery.vue'
+import ModelMappingEditor from '@/components/relay/ModelMappingEditor.vue'
 import RelayStandaloneChannelDrawer, {
   type StandaloneChannelFormState,
 } from '@/views/relay/components/RelayStandaloneChannelDrawer.vue'
@@ -22,7 +24,7 @@ const slotStub = (name: string) =>
 
 const createForm = (): StandaloneChannelFormState => ({
   name: 'Claude upstream',
-  formats: ['openai'],
+  formats: ['openai-chat-completions'],
   urls: { openai: 'https://api.example.com/v1', anthropic: '', gemini: '' },
   keys: { openai: 'key', anthropic: '', gemini: '' },
   hasKeys: { openai: true, anthropic: false, gemini: false },
@@ -53,6 +55,8 @@ const mountDrawer = (mode: 'management' | 'provider') =>
         'el-form': slotStub('ElForm'),
         'el-form-item': slotStub('ElFormItem'),
         'el-divider': slotStub('ElDivider'),
+        'el-collapse': slotStub('ElCollapse'),
+        'el-collapse-item': slotStub('ElCollapseItem'),
         'el-checkbox-group': slotStub('ElCheckboxGroup'),
         'el-checkbox': slotStub('ElCheckbox'),
         'el-select': slotStub('ElSelect'),
@@ -70,7 +74,7 @@ const mountDrawer = (mode: 'management' | 'provider') =>
 
 describe('RelayStandaloneChannelDrawer', () => {
   it.each(['management', 'provider'] as const)(
-    '%s mode edits holiday conditions on the original rule',
+    '%s mode receives changes from the shared rules editor',
     async (mode) => {
       const wrapper = mountDrawer(mode)
       const form = wrapper.props('form')
@@ -83,10 +87,11 @@ describe('RelayStandaloneChannelDrawer', () => {
         multiplier: 0.5,
       })
       await wrapper.vm.$nextTick()
-      const fields = wrapper.findComponent(HolidayRuleFields)
+      const fields = wrapper.findComponent(ChannelMultiplierRulesEditor)
       expect(fields.exists()).toBe(true)
-      fields.vm.$emit('update:holidayMode', 'only')
-      fields.vm.$emit('update:allDay', true)
+      fields.vm.$emit('update:timeRules', [
+        { ...form.timePeriodMultipliers[0], holidayMode: 'only', allDay: true },
+      ])
       await wrapper.vm.$nextTick()
       expect(form.timePeriodMultipliers[0]).toMatchObject({ holidayMode: 'only', allDay: true })
       wrapper.unmount()
@@ -119,7 +124,21 @@ describe('RelayStandaloneChannelDrawer', () => {
     const provider = mountDrawer('provider')
     const management = mountDrawer('management')
 
-    expect(provider.find('.probe-row').exists()).toBe(true)
-    expect(management.find('.probe-row').exists()).toBe(false)
+    expect(provider.findComponent(ChannelModelDiscovery).exists()).toBe(true)
+    expect(management.findComponent(ChannelModelDiscovery).exists()).toBe(false)
+  })
+
+  it('uses the shared mapping editor and forwards pricing requests without closing the channel', async () => {
+    const wrapper = mountDrawer('provider')
+    wrapper
+      .findComponent(ModelMappingEditor)
+      .vm.$emit('update:modelValue', { 'upstream-*': 'priced-model' })
+    wrapper.findComponent(ChannelModelDiscovery).vm.$emit('apply-pricing', 'new-model')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.props('form').mappings).toEqual([
+      { source: 'upstream-*', target: 'priced-model' },
+    ])
+    expect(wrapper.emitted('apply-pricing')).toEqual([['new-model', 'openai']])
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
   })
 })

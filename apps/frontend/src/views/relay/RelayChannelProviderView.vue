@@ -156,6 +156,12 @@
       />
     </el-card>
 
+    <ModelPricingApplicationsPanel
+      v-if="canSubmit"
+      ref="pricingApplications"
+      @refresh="loadAvailableModels"
+    />
+
     <RelayStandaloneChannelDrawer
       v-model="formVisible"
       :form="form"
@@ -168,6 +174,9 @@
       :selected-probe-models="selectedProbeModels"
       @probe="probeModels"
       @add-probe-models="addProbeModels"
+      @apply-pricing="applyModelPricing"
+      @refresh-models="loadAvailableModels"
+      @update-probe-selection="(format, models) => (selectedProbeModels[format] = models)"
       @update-providers="form.providers = $event"
       @add-time-rule="addTimeRule"
       @add-context-rule="addContextRule"
@@ -183,7 +192,8 @@
 
 <script setup lang="ts">
 import { showRequestErrorNotice } from '@/utils/requestErrorNotice'
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import ModelPricingApplicationsPanel from '@/components/relay/ModelPricingApplicationsPanel.vue'
 import {
   RELAY_REQUEST_FORMATS,
   type RelayConfiguredRequestFormat,
@@ -228,6 +238,17 @@ const submitting = ref(false)
 const claiming = ref(false)
 const serviceStatusChannelId = ref<string>()
 const formVisible = ref(false)
+const pricingApplications = ref<InstanceType<typeof ModelPricingApplicationsPanel>>()
+const applyModelPricing = (model?: string, format?: UpstreamFormat) => {
+  const supportedFormats = format
+    ? form.formats.filter((item) => toUpstreamFormat(item) === format)
+    : form.formats
+  void pricingApplications.value?.open({
+    model: model || '',
+    modelId: model || '',
+    supportedFormats: supportedFormats.join(','),
+  })
+}
 const formMode = ref<'submit' | 'change'>('submit')
 const editingChannelId = ref<string>()
 const submissionPage = reactive({ page: 1, pageSize: 20, total: 0 })
@@ -269,6 +290,10 @@ type ProviderModelOption = {
   model: string
   modelId?: string
   supportedFormats?: string
+  inputPrice: number
+  outputPrice: number
+  fixedPrice?: number
+  pricingType?: 'token-based' | 'per-request'
 }
 const availableModels = ref<ProviderModelOption[]>([])
 const modelOptions = computed(() => {
@@ -293,6 +318,10 @@ const modelOptions = computed(() => {
         item.modelId && item.modelId !== item.model
           ? `${item.model} (${item.modelId})`
           : item.model,
+      detail:
+        item.pricingType === 'per-request'
+          ? `${item.fixedPrice ?? 0} ${i18ns.t('relay.pricingPerRequestUnit')}`
+          : `${item.inputPrice} / ${item.outputPrice} ${i18ns.t('relay.pricingPerMillionUnit')}`,
     }))
 })
 const changeRequestByChannel = computed(() => {
@@ -347,7 +376,13 @@ const changeStatusLabel = (status: string) =>
       } as const
     )[status as 'pending' | 'approved' | 'rejected'],
   )
-const resetForm = () => Object.assign(form, emptyForm())
+const resetForm = () => {
+  Object.assign(form, emptyForm())
+  for (const format of ['openai', 'anthropic', 'gemini'] as const) {
+    probeResults[format] = []
+    selectedProbeModels[format] = []
+  }
+}
 const hydrateForm = (channel: RelayChannelDto) => {
   resetForm()
   form.name = channel.name
@@ -382,19 +417,23 @@ const hydrateForm = (channel: RelayChannelDto) => {
     source,
     target,
   }))
-  form.timePeriodMultipliers = [...(channel.timePeriodMultipliers || [])]
-  form.contextLengthMultipliers = [...(channel.contextLengthMultipliers || [])]
+  form.timePeriodMultipliers = (channel.timePeriodMultipliers || []).map((rule) => ({ ...rule }))
+  form.contextLengthMultipliers = (channel.contextLengthMultipliers || []).map((rule) => ({
+    ...rule,
+  }))
 }
 const openSubmission = () => {
   formMode.value = 'submit'
   editingChannelId.value = undefined
   resetForm()
+  void loadAvailableModels()
   formVisible.value = true
 }
 const openChangeRequest = (channel: RelayChannelDto) => {
   formMode.value = 'change'
   editingChannelId.value = channel.id
   hydrateForm(channel)
+  void loadAvailableModels()
   form.keys.openai = ''
   form.keys.anthropic = ''
   form.keys.gemini = ''
@@ -509,6 +548,13 @@ const addTimeRule = () =>
 const addContextRule = () =>
   form.contextLengthMultipliers.push({ name: '', enabled: true, minTokens: 0, multiplier: 1 })
 const probeModels = async (format: UpstreamFormat) => {
+  const version = ++probeVersions[format]
+  const snapshot = JSON.stringify([
+    form.urls[format],
+    form.keys[format],
+    form.formats,
+    editingChannelId.value,
+  ])
   probeLoading[format] = true
   try {
     const result = await relayChannelService.listUpstreamModels({
@@ -517,19 +563,61 @@ const probeModels = async (format: UpstreamFormat) => {
       apiKey: form.keys[format] || undefined,
       channelId: formMode.value === 'change' ? editingChannelId.value : undefined,
     })
+    if (
+      version !== probeVersions[format] ||
+      snapshot !==
+        JSON.stringify([
+          form.urls[format],
+          form.keys[format],
+          form.formats,
+          editingChannelId.value,
+        ]) ||
+      !formVisible.value
+    )
+      return
     probeResults[format] = result.models
     selectedProbeModels[format] = result.models
       .filter((model) => model.matched)
       .map((model) => model.pricingModel || model.id)
     ElMessage.success(i18ns.t('relay.modelDiscoverySuccess'))
   } catch (error: any) {
-    showRequestErrorNotice(error, i18ns.t('relay.loadFailed'))
+    if (version === probeVersions[format])
+      showRequestErrorNotice(error, i18ns.t('relay.loadFailed'))
   } finally {
-    probeLoading[format] = false
+    if (version === probeVersions[format]) probeLoading[format] = false
   }
 }
+const probeVersions: Record<UpstreamFormat, number> = { openai: 0, anthropic: 0, gemini: 0 }
+for (const format of ['openai', 'anthropic', 'gemini'] as const) {
+  watch(
+    () => [
+      form.urls[format],
+      form.keys[format],
+      form.formats.join(','),
+      editingChannelId.value,
+      formVisible.value,
+    ],
+    () => {
+      probeVersions[format]++
+      probeResults[format] = []
+      selectedProbeModels[format] = []
+      probeLoading[format] = false
+    },
+    { flush: 'sync' },
+  )
+}
 const addProbeModels = (format: UpstreamFormat) => {
-  form.allowedModels = [...new Set([...form.allowedModels, ...selectedProbeModels[format]])]
+  const matched = new Set(
+    probeResults[format]
+      .filter((model) => model.matched)
+      .map((model) => model.pricingModel || model.id),
+  )
+  form.allowedModels = [
+    ...new Set([
+      ...form.allowedModels,
+      ...selectedProbeModels[format].filter((model) => matched.has(model)),
+    ]),
+  ]
   ElMessage.success(i18ns.t('relay.modelsAdded'))
 }
 const loadSubmissions = async (page = submissionPage.page) => {
@@ -594,6 +682,11 @@ const loadAvailableModels = async () => {
       .map((item) => ({
         model: item.model.trim(),
         supportedFormats: item.supportedFormats,
+        modelId: item.provider,
+        inputPrice: item.inputPrice,
+        outputPrice: item.outputPrice,
+        fixedPrice: item.fixedPrice,
+        pricingType: item.pricingType,
       }))
       .filter((item) => item.model)
   } catch (error) {

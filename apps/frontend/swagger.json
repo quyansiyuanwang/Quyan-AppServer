@@ -23599,6 +23599,198 @@
 				}
 			}
 		},
+		"/v1/model-pricing/applications": {
+			"post": {
+				"operationId": "ModelPricingApplicationControllerCreateModelPricingApplication",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ModelPricingApplicationDto"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Model Pricing Applications"
+				],
+				"security": [
+					{
+						"jwt": []
+					}
+				],
+				"parameters": [],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/CreateModelPricingApplicationRequest"
+							}
+						}
+					}
+				},
+				"X-Replay-Protected": true
+			},
+			"get": {
+				"operationId": "ModelPricingApplicationControllerListModelPricingApplications",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ModelPricingApplicationListResponse"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Model Pricing Applications"
+				],
+				"security": [
+					{
+						"jwt": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "query",
+						"name": "page",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "pageSize",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "reviewStatus",
+						"required": false,
+						"schema": {
+							"$ref": "#/components/schemas/ModelPricingApplicationStatus"
+						}
+					}
+				]
+			}
+		},
+		"/v1/model-pricing/applications/mine": {
+			"get": {
+				"operationId": "ModelPricingApplicationControllerListMyModelPricingApplications",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ModelPricingApplicationListResponse"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Model Pricing Applications"
+				],
+				"security": [
+					{
+						"jwt": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "query",
+						"name": "page",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "pageSize",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "reviewStatus",
+						"required": false,
+						"schema": {
+							"$ref": "#/components/schemas/ModelPricingApplicationStatus"
+						}
+					}
+				]
+			}
+		},
+		"/v1/model-pricing/applications/{id}/review": {
+			"post": {
+				"operationId": "ModelPricingApplicationControllerReviewModelPricingApplication",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ModelPricingApplicationDto"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Model Pricing Applications"
+				],
+				"security": [
+					{
+						"jwt": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/ReviewModelPricingApplicationRequest"
+							}
+						}
+					}
+				},
+				"X-Replay-Protected": true,
+				"X-Two-Factor-Challenge": {
+					"required": true,
+					"purpose": "stepup",
+					"method": "code"
+				}
+			}
+		},
 		"/v1/relay/ai-request-logs": {
 			"get": {
 				"operationId": "AIRequestLogControllerList",
@@ -62583,6 +62775,134 @@
 				"required": [
 					"code",
 					"message"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"ModelPricingApplicationStatus": {
+				"type": "string",
+				"enum": [
+					"pending",
+					"approved",
+					"rejected"
+				]
+			},
+			"ModelPricingApplicationDto": {
+				"properties": {
+					"id": {
+						"type": "string"
+					},
+					"submittedByUserId": {
+						"type": "string"
+					},
+					"proposedPricing": {
+						"$ref": "#/components/schemas/ModelPricingItemDto"
+					},
+					"finalPricing": {
+						"$ref": "#/components/schemas/ModelPricingItemDto"
+					},
+					"description": {
+						"type": "string"
+					},
+					"reviewStatus": {
+						"$ref": "#/components/schemas/ModelPricingApplicationStatus"
+					},
+					"reviewedByUserId": {
+						"type": "string"
+					},
+					"reviewedAt": {
+						"type": "string",
+						"format": "date-time"
+					},
+					"reviewReason": {
+						"type": "string"
+					},
+					"modelPricingId": {
+						"type": "string"
+					},
+					"createTime": {
+						"type": "string",
+						"format": "date-time"
+					},
+					"updateTime": {
+						"type": "string",
+						"format": "date-time"
+					}
+				},
+				"required": [
+					"id",
+					"submittedByUserId",
+					"proposedPricing",
+					"reviewStatus",
+					"createTime",
+					"updateTime"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"CreateModelPricingApplicationRequest": {
+				"properties": {
+					"pricing": {
+						"$ref": "#/components/schemas/ModelPricingItemDto"
+					},
+					"description": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"pricing"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"ModelPricingApplicationListResponse": {
+				"properties": {
+					"items": {
+						"items": {
+							"$ref": "#/components/schemas/ModelPricingApplicationDto"
+						},
+						"type": "array"
+					},
+					"page": {
+						"type": "number",
+						"format": "double"
+					},
+					"pageSize": {
+						"type": "number",
+						"format": "double"
+					},
+					"total": {
+						"type": "number",
+						"format": "double"
+					}
+				},
+				"required": [
+					"items",
+					"page",
+					"pageSize",
+					"total"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"ReviewModelPricingApplicationRequest": {
+				"properties": {
+					"action": {
+						"type": "string",
+						"enum": [
+							"approve",
+							"reject"
+						]
+					},
+					"pricing": {
+						"$ref": "#/components/schemas/ModelPricingItemDto"
+					},
+					"reason": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"action"
 				],
 				"type": "object",
 				"additionalProperties": false

@@ -2,6 +2,12 @@
   <div class="relay-settings-view">
     <RelaySettingsPageDesktop v-if="isDesktop" />
     <RelaySettingsPageMobile v-else />
+    <ModelPricingApplicationsPanel
+      v-if="canReadPricingApplications"
+      management
+      :before-approve="state.beforeApproveModelPricing"
+      @approved="state.refreshApprovedModelPricing"
+    />
     <RelaySettingsChannelDialogs />
     <RelayChannelBatchEditDialog />
     <RelayChannelModelBatchDialog />
@@ -10,7 +16,10 @@
 </template>
 
 <script setup lang="ts">
-import { provide } from 'vue'
+import { computed, provide } from 'vue'
+import { Permission } from '@/constant/permission'
+import { usePermissionStore } from '@/stores/permissionStore'
+import ModelPricingApplicationsPanel from '@/components/relay/ModelPricingApplicationsPanel.vue'
 import RelaySettingsChannelDialogs from './relay-settings/components/RelaySettingsChannelDialogs.vue'
 import RelayChannelBatchEditDialog from './relay-settings/components/RelayChannelBatchEditDialog.vue'
 import RelayChannelModelBatchDialog from './relay-settings/components/RelayChannelModelBatchDialog.vue'
@@ -22,6 +31,10 @@ import { useRelaySettingsManagement } from './relay-settings/useRelaySettingsMan
 import './relay-settings/relay-settings.scss'
 
 const state = useRelaySettingsManagement()
+const permissionStore = usePermissionStore()
+const canReadPricingApplications = computed(() =>
+  permissionStore.hasPermission(Permission.MODEL_PRICING_READ),
+)
 
 provide(relaySettingsManagementContextKey, state)
 

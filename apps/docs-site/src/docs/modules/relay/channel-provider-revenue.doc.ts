@@ -11,6 +11,6 @@ export default defineDocsPage({
     'zh-CN': '提交与修改供应渠道、跟踪审核，并了解收益计算及手动结算范围。',
   },
   tags: ['relay', 'channel', 'provider', 'earnings', 'review', 'settlement'],
-  updatedAt: '2026-10-30',
+  updatedAt: '2026-11-28',
   content: { en: contentEn, 'zh-CN': contentZh },
 })

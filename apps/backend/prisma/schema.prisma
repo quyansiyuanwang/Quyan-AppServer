@@ -2762,6 +2762,28 @@ model MonthlyPassUsage {
   @@map("monthly_pass_usages")
 }
 
+model ModelPricingApplication {
+  id                 String   @id @default(cuid())
+  status             Int      @default(1)
+  createTime         DateTime @default(now())
+  updateTime         DateTime @updatedAt
+  submittedByUserId  String
+  model              String   @db.VarChar(200)
+  pendingKey         String?  @unique @db.VarChar(340)
+  proposedPricing    Json
+  finalPricing       Json?
+  description        String?  @db.VarChar(1000)
+  reviewStatus       String   @default("pending") @db.VarChar(20)
+  reviewedByUserId   String?
+  reviewedAt         DateTime?
+  reviewReason       String?  @db.VarChar(1000)
+  modelPricingId     String?
+
+  @@index([submittedByUserId, status, createTime])
+  @@index([reviewStatus, status, createTime])
+  @@map("model_pricing_applications")
+}
+
 model ModelPricing {
   id                      String   @id @default(cuid())
   status                  Int      @default(1)
