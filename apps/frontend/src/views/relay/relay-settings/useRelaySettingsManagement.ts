@@ -5,6 +5,7 @@ import {
 import { useRelayGlobalConfiguration } from './useRelayGlobalConfiguration'
 import {
   resolveModelId,
+  cloneModelRate,
   normalizeSupportedFormats,
   serializeSupportedFormats,
   type ModelRateRow,
@@ -418,6 +419,41 @@ export const useRelaySettingsManagement = () => {
     editingRowIndex.value = modelRates.value.length - 1
   }
 
+  const cloneModelRateAt = (index: number) => {
+    const row = modelRates.value[index]
+    if (!row || !permissionStore.hasPermission(Permission.MODEL_PRICING_UPDATE)) return
+    modelRates.value.splice(index + 1, 0, cloneModelRate(row, modelRates.value))
+    editingRowIndex.value = index + 1
+  }
+  const canCloneModelPricing = computed(() =>
+    permissionStore.hasPermission(Permission.MODEL_PRICING_UPDATE),
+  )
+
+  const beforeApproveModelPricing = async () => {
+    if (loading.value || saving.value || !configuration.relayConfigurationLoaded.value) return false
+    if (!configuration.hasUnsavedConfiguration.value) return true
+    try {
+      await ElMessageBox.confirm(
+        i18ns.t('relay.pricingUnsavedChanges'),
+        i18ns.t('relay.pricingReview'),
+        {
+          confirmButtonText: i18ns.t('relay.pricingDiscardAndContinue'),
+          cancelButtonText: i18ns.t('cancel'),
+          type: 'warning',
+        },
+      )
+    } catch {
+      return false
+    }
+    await loadConfig()
+    return configuration.relayConfigurationLoaded.value
+  }
+
+  const refreshApprovedModelPricing = async () => {
+    await loadConfig()
+    await loadAvailableModels()
+  }
+
   const onCollapseEnter = (el: Element) => {
     const element = el as HTMLElement
     element.style.height = '0'
@@ -826,8 +862,10 @@ export const useRelaySettingsManagement = () => {
 
   const channelForm = ref(defaultChannelForm())
 
+  const probeVersions: Record<UpstreamFormat, number> = { openai: 0, anthropic: 0, gemini: 0 }
   const resetUpstreamModelProbes = () => {
     ;(['openai', 'anthropic', 'gemini'] as const).forEach((format) => {
+      probeVersions[format]++
       upstreamModelProbeLoading[format] = false
       upstreamModelProbeResults[format] = []
       selectedUpstreamProbeModels[format] = []
@@ -855,7 +893,20 @@ export const useRelaySettingsManagement = () => {
     }
   }
 
+  watch(
+    () =>
+      (['openai', 'anthropic', 'gemini'] as const).map((format) => ({
+        ...getUpstreamProbeConfiguration(format),
+        formats: channelForm.value.allowedFormats,
+        channelId: editingChannelId.value,
+        visible: showChannelDialog.value,
+      })),
+    resetUpstreamModelProbes,
+    { deep: true, flush: 'sync' },
+  )
+
   const probeUpstreamModels = async (format: UpstreamFormat) => {
+    const version = ++probeVersions[format]
     upstreamModelProbeLoading[format] = true
     try {
       const configuration = getUpstreamProbeConfiguration(format)
@@ -867,22 +918,29 @@ export const useRelaySettingsManagement = () => {
         // a new channel uses only the values entered in this drawer.
         channelId: isEditingChannel.value ? editingChannelId.value : undefined,
       })
+      if (version !== probeVersions[format]) return
       upstreamModelProbeResults[format] = result.models
       selectedUpstreamProbeModels[format] = result.models
         .filter((model) => model.matched)
         .map((model) => model.pricingModel || model.id)
       ElMessage.success(i18ns.t('relay.modelDiscoverySuccess'))
     } catch (error: any) {
+      if (version !== probeVersions[format]) return
       upstreamModelProbeResults[format] = []
       selectedUpstreamProbeModels[format] = []
       showRequestError(error, i18ns.t('relay.loadFailed'))
     } finally {
-      upstreamModelProbeLoading[format] = false
+      if (version === probeVersions[format]) upstreamModelProbeLoading[format] = false
     }
   }
 
   const addUpstreamProbeModels = (format: UpstreamFormat) => {
-    const selectedModels = selectedUpstreamProbeModels[format]
+    const matches = new Set(
+      upstreamModelProbeResults[format]
+        .filter((model) => model.matched)
+        .map((model) => model.pricingModel || model.id),
+    )
+    const selectedModels = selectedUpstreamProbeModels[format].filter((model) => matches.has(model))
     if (selectedModels.length === 0) return
 
     if (['pooled', 'automatic-proxy-pool'].includes(channelForm.value.channelType)) {
@@ -2526,6 +2584,10 @@ export const useRelaySettingsManagement = () => {
     copyModelPricing,
     addMonitorConfig,
     addModelRate,
+    cloneModelRateAt,
+    canCloneModelPricing,
+    beforeApproveModelPricing,
+    refreshApprovedModelPricing,
     onCollapseEnter,
     onCollapseAfterEnter,
     onCollapseLeave,

@@ -4,6 +4,23 @@ import { describe, expect, it } from "vitest";
 import { IAM_BALANCE_MANAGEMENT_OPERATIONS, Permission } from "@quyan/shared";
 const document = JSON.parse(readFileSync(resolve(process.cwd(), "src/build/swagger.json"), "utf8"));
 describe("generated balance management contract", () => {
+  it("requires JWT, replay protection and a boolean self-service overdraft preference", () => {
+    const operation = document.paths["/v1/balance/account/overdraft-preference"].post;
+    expect(operation.security).toContainEqual({ jwt: [] });
+    expect(operation["X-Replay-Protected"]).toBe(true);
+    expect(operation.requestBody.content["application/json"].schema).toEqual({
+      $ref: "#/components/schemas/UpdateOverdraftPreferenceRequest",
+    });
+    expect(document.components.schemas.UpdateOverdraftPreferenceRequest).toMatchObject({
+      required: ["enabled"],
+      properties: { enabled: { type: "boolean" } },
+      additionalProperties: false,
+    });
+    const summary = document.components.schemas.BalanceOverdraftSummary;
+    expect(summary.properties.enabled).toMatchObject({ type: "boolean" });
+    expect(summary.required).not.toContain("enabled");
+  });
+
   it("supports username and legacy ID selectors for overdraft previews", () => {
     const schema = document.components.schemas.PreviewOverdraftRequest;
     expect(schema.properties.usernames).toMatchObject({ type: "array", items: { type: "string" } });

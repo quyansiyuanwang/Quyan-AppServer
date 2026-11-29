@@ -1,5 +1,17 @@
 # Channel supply and earnings
 
+## Fill channel details and request model pricing
+
+The submission drawer groups upstream connections, models, and pricing and revenue shares. Enter the URL and key for the selected protocols, then use **Discover models** to search results, select all matched models and add them together. Discover models again after changing the URL, key or protocols. When proposing changes to an existing channel, leaving a key blank retains its saved credential.
+
+Advanced rules start collapsed; existing rules display a count and expand automatically. Model mappings support selecting targets and importing JSON. Time rules provide weekday, time and holiday controls, and context rules offer common threshold shortcuts. Select models and protocols supported by your upstream.
+
+Users with `relay:channel:submit` can independently request pricing in **Model pricing applications**, or choose **Request model pricing** beside an unlisted discovery result. The shortcut fills in the model ID and protocols and preserves the channel form. Existing model prices can be used as a template. Enter the model name, request model ID, billing method, prices, cache multipliers and supported protocols; application notes are optional.
+
+Pricing and channels are reviewed separately. Submitting an application does not create a global model or add an unlisted model to a channel. After approval, refresh the model list and select the approved model when submitting a channel or channel change. The application list supports pagination, status filters, approved prices and review reasons. Rejected applications can be copied and resubmitted. Each user may have only one pending application for a given model name; active models do not require another application.
+
+Administrators may adjust proposed prices, request model IDs, billing methods or protocols before approval. The approved pricing determines what takes effect. Input and output prices are in Qu per million tokens; fixed prices are in Qu per request.
+
 Submit standalone relay channels, follow reviews, pause or resume your supplied channels, and inspect commission earnings and balance transfers. Supplying a channel does not guarantee earnings: it must be approved, available, used for actual balance charges, and configured with a nonzero share for you.
 
 ## Prerequisites

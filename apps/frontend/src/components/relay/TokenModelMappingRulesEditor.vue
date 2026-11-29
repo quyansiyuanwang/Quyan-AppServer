@@ -352,6 +352,30 @@ const candidatePage = ref(1),
 const candidates = ref<{ id: string; name: string }[]>([])
 const selectedNames = ref<Record<string, string>>({})
 const activeRuleIndex = ref(0)
+// Candidate reachability depends on routes and scopes, not model text or preview policies.
+const candidateRoutingKey = computed(() => {
+  const draft = props.draft
+  return JSON.stringify({
+    routingMode: draft.routingMode,
+    editingTokenId: draft.editingTokenId,
+    targetUserId: draft.targetUserId,
+    channelId: !draft.routingMode || draft.routingMode === 'ordered' ? draft.channelId : null,
+    channelConfigs:
+      !draft.routingMode || draft.routingMode === 'ordered' ? draft.channelConfigs : [],
+    automaticProxyPoolChannelId:
+      !draft.routingMode || draft.routingMode === 'automatic-pool'
+        ? draft.automaticProxyPoolChannelId
+        : null,
+    memberTokenConfigs:
+      !draft.routingMode || draft.routingMode === 'composite' ? draft.memberTokenConfigs : [],
+    blockedAutomaticProxyPoolChannelIds: draft.blockedAutomaticProxyPoolChannelIds,
+    // All rule scopes are authorized by the server, including inactive rules.
+    scopes: [...new Set(props.modelValue.flatMap((rule) => rule.channelIds || []))].sort(),
+    selectedIds: [...new Set(props.modelValue[activeRuleIndex.value]?.channelIds || [])].sort(),
+  })
+})
+type CandidateResult = Awaited<ReturnType<typeof relayTokenService.getModelMappingChannelOptions>>
+const candidateRequests = new Map<string, Promise<CandidateResult>>()
 let previewSequence = 0,
   candidateSequence = 0,
   disposed = false
@@ -379,14 +403,29 @@ async function loadCandidates() {
   candidateLoading.value = true
   candidateError.value = ''
   const selectedIds = [...new Set(props.modelValue[activeRuleIndex.value]?.channelIds || [])]
+  const key = JSON.stringify([
+    candidateRoutingKey.value,
+    candidateSearch.value,
+    candidatePage.value,
+    selectedIds,
+  ])
   try {
-    const result = await relayTokenService.getModelMappingChannelOptions({
-      draft: { ...props.draft, modelMappingRules: props.modelValue },
-      search: candidateSearch.value,
-      selectedIds,
-      page: candidatePage.value,
-      pageSize,
-    })
+    let pending = candidateRequests.get(key)
+    if (!pending) {
+      pending = relayTokenService.getModelMappingChannelOptions({
+        draft: { ...props.draft, modelMappingRules: props.modelValue },
+        search: candidateSearch.value,
+        selectedIds,
+        page: candidatePage.value,
+        pageSize,
+      })
+      candidateRequests.set(key, pending)
+      const forget = () => {
+        if (candidateRequests.get(key) === pending) candidateRequests.delete(key)
+      }
+      void pending.then(forget, forget)
+    }
+    const result = await pending
     if (disposed || request !== candidateSequence) return
     candidates.value = result.items
     candidateTotal.value = result.total
@@ -470,7 +509,7 @@ watch(
   { deep: true, flush: 'sync' },
 )
 watch(
-  () => [props.draft, props.modelValue, candidateSearch.value],
+  () => [candidateRoutingKey.value, candidateSearch.value],
   () => {
     ++candidateSequence
     clearTimeout(candidateTimer)
@@ -481,12 +520,13 @@ watch(
     candidateError.value = ''
     candidateTimer = setTimeout(() => void loadCandidates(), DEBOUNCE_MS)
   },
-  { deep: true, immediate: true, flush: 'sync' },
+  { immediate: true, flush: 'sync' },
 )
 watch(
-  () => props.draft.targetUserId,
+  candidateRoutingKey,
   () => {
     selectedNames.value = {}
+    candidateRequests.clear()
   },
   { flush: 'sync' },
 )
@@ -496,6 +536,7 @@ onBeforeUnmount(() => {
   ++candidateSequence
   clearTimeout(previewTimer)
   clearTimeout(candidateTimer)
+  candidateRequests.clear()
 })
 </script>
 

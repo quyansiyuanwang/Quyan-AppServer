@@ -4,6 +4,7 @@ import { DEFAULT_BALANCE_OVERDRAFT_RULE, Permission } from "@quyan/shared";
 import { prisma } from "@/config/database";
 import { env } from "@/config/env";
 import { BalanceManagementService } from "@/services/billing/balance-management.service";
+import { BalanceService } from "@/services/billing/balance.service";
 import { BalanceManagementIamService, managedBalanceArn } from "@/services/billing/balance-management-iam.service";
 import { BalanceManagementRepository } from "@/store/billing/balance-management.repository";
 import { BalanceOverdraftRepository } from "@/store/billing/balance-overdraft.repository";
@@ -209,6 +210,7 @@ describe("platform account correction and overdraft persistence", () => {
       where: { userId: target },
       data: {
         balance: 0,
+        overdraftEnabled: true,
         overdraftRule: { ...DEFAULT_BALANCE_OVERDRAFT_RULE, mode: "fixed", fixedAmount: 10 },
         overdraftCategories: ["monthly_pass", "terminal"],
       },
@@ -237,6 +239,7 @@ describe("platform account correction and overdraft persistence", () => {
       where: { userId: target },
       data: {
         totalRecharged: 100,
+        overdraftEnabled: true,
         overdraftRule: { ...DEFAULT_BALANCE_OVERDRAFT_RULE, mode: "formula", formula: "100 / (totalRecharged - 100)" },
       },
     });
@@ -245,6 +248,69 @@ describe("platform account correction and overdraft persistence", () => {
     );
     expect(result.calculationError).toBe(true);
     expect(result.limit.toNumber()).toBe(0);
+    expect(result.enabled).toBe(true);
+    expect(result.effectiveLimit.toNumber()).toBe(0);
+  });
+
+  it("requires opt-in to spend assigned credit and preserves debt and policy after disabling", async () => {
+    const assignedRule = { ...DEFAULT_BALANCE_OVERDRAFT_RULE, mode: "fixed" as const, fixedAmount: 10 };
+    const assigned = await prisma.balanceAccount.update({
+      where: { userId: target },
+      data: { balance: 0, overdraftRule: assignedRule, overdraftCategories: ["relay", "monthly_pass"] },
+    });
+    expect(assigned.overdraftEnabled).toBe(false);
+    const overdraft = BalanceOverdraftRepository.getInstance();
+    const balanceService = BalanceService.getInstance();
+    const selfRequest = {
+      ...request(),
+      user: { userId: target },
+      authContext: { principalUserId: target, accountOwnerId: target },
+    } as TypedRequest;
+    const debit = (amount: number) =>
+      prisma.$transaction((tx) =>
+        applyBalanceAccountMutation(tx, { userId: target, balanceDelta: -amount, overdraftCategory: "monthly_pass" }),
+      );
+
+    expect(await overdraft.available(target, "relay")).toBe(false);
+    expect(await debit(1)).toBeNull();
+    expect((await balanceService.getMyBalance(target)).overdraft).toMatchObject({
+      enabled: false,
+      overdraftLimit: 10,
+      remainingOverdraft: 0,
+    });
+
+    const enabled = await balanceService.updateMyOverdraftPreference(target, { enabled: true }, selfRequest);
+    expect(enabled.overdraft).toMatchObject({ enabled: true, overdraftLimit: 10, remainingOverdraft: 10 });
+    expect(await overdraft.available(target, "relay")).toBe(true);
+    expect((await debit(6))?.balanceAfter.toNumber()).toBe(-6);
+
+    const disabled = await balanceService.updateMyOverdraftPreference(target, { enabled: false }, selfRequest);
+    expect(disabled.balance).toBe(-6);
+    expect(disabled.overdraft).toMatchObject({
+      enabled: false,
+      overdraftLimit: 10,
+      usedOverdraft: 6,
+      remainingOverdraft: 0,
+    });
+    expect(await overdraft.available(target, "relay")).toBe(false);
+    expect(await debit(1)).toBeNull();
+    const persisted = await prisma.balanceAccount.findUniqueOrThrow({ where: { userId: target } });
+    expect(persisted.balance.toNumber()).toBe(-6);
+    expect(persisted.totalRecharged.toString()).toBe(assigned.totalRecharged.toString());
+    expect(persisted.totalUsed.toString()).toBe(assigned.totalUsed.toString());
+    expect(persisted).toMatchObject({
+      overdraftEnabled: false,
+      overdraftRule: assignedRule,
+      overdraftCategories: assigned.overdraftCategories,
+      overdraftVersion: assigned.overdraftVersion,
+    });
+    expect(await prisma.balanceTransaction.count({ where: { userId: target } })).toBe(0);
+
+    const reenabled = await balanceService.updateMyOverdraftPreference(target, { enabled: true }, selfRequest);
+    expect(reenabled.balance).toBe(-6);
+    expect(reenabled.overdraft).toMatchObject({ enabled: true, usedOverdraft: 6, remainingOverdraft: 4 });
+    expect(await debit(5)).toBeNull();
+    expect((await debit(4))?.balanceAfter.toNumber()).toBe(-10);
   });
   it("enforces explicit resource denial, missing context, and global-group ceiling", async () => {
     await deny(managedBalanceArn(target), "quyan:balance:AdjustAccount");
@@ -348,6 +414,7 @@ describe("platform account correction and overdraft persistence", () => {
       where: { userId: target },
       data: {
         balance: 0,
+        overdraftEnabled: true,
         overdraftRule: { ...DEFAULT_BALANCE_OVERDRAFT_RULE, mode: "fixed", fixedAmount: 10 },
         overdraftCategories: ["monthly_pass", "carpool"],
       },

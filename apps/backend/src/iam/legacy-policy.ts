@@ -204,6 +204,22 @@ export function legacyPermissionsToPrincipalPolicy(
           ),
         ),
       });
+    const ownPricingApplications = statement.Action.filter((action) =>
+      ["quyan:relay:CreateMyModelPricingApplication", "quyan:relay:ListMyModelPricingApplications"].includes(action),
+    );
+    if (ownPricingApplications.length)
+      statements.push({
+        Effect: "Allow",
+        Sid: "LegacyOwnModelPricingApplications",
+        Action: ownPricingApplications,
+        Resource: [
+          buildAcsResource({ service: "quyan", region: "*", accountId: accountOwnerId, path: "account" }),
+          IAM_RESOURCE_TYPE_CATALOG.find((type) => type.id === "relay/model-pricing-application")!
+            .arnTemplate.replace("{accountId}", accountOwnerId)
+            .replace("{submitterUserId}", principalUserId)
+            .replace("{requestId}", "*"),
+        ],
+      });
     const ownChangeRequests: string[] = statement.Action.filter(
       (action) => action === "quyan:relay:ListMyChannelChangeRequests",
     );
@@ -286,6 +302,7 @@ export function legacyPermissionsToPrincipalPolicy(
         !jsonCreate.includes(action) &&
         !ojAccess.includes(action) &&
         !personalRelayAccess.includes(action) &&
+        !ownPricingApplications.includes(action) &&
         !ownChangeRequests.includes(action) &&
         !ownSubmissions.includes(action) &&
         !upstreamModels.includes(action),

@@ -6,6 +6,7 @@ import ts from 'typescript'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   interpolationKeys,
+  emojiMessageHasNaturalLanguage,
   messageSyntaxErrors,
   inspectTranslationReferences,
   readLocaleCatalog,
@@ -28,11 +29,15 @@ const fixture = () => {
   for (const locale of ['en', 'zh-CN', 'emoji']) {
     write(
       'locales/base/' + locale + '.ts',
-      "const messages = { save: 'Save' }; export default messages",
+      locale === 'emoji'
+        ? "const messages = { save: '💾' }; export default messages"
+        : "const messages = { save: 'Save' }; export default messages",
     )
     write(
       'locales/sites/example/' + locale + '.ts',
-      "const messages = { relay: { title: 'Relay', count: '{count} items' } }; export default messages",
+      locale === 'emoji'
+        ? "const messages = { relay: { title: '📡', count: '{count} 📦' } }; export default messages"
+        : "const messages = { relay: { title: 'Relay', count: '{count} items' } }; export default messages",
     )
   }
   return { root, write }
@@ -107,7 +112,7 @@ describe('i18n coverage enforcement', () => {
   it('derives lazy namespaces from canonical shared key maps, including aliased imports', () => {
     const { root, write } = fixture()
     const mappedMessages = (keys: Record<string, string>) =>
-      Object.fromEntries(Object.values(keys).map((key) => [key.split('.')[1]!, 'Fixture label']))
+      Object.fromEntries(Object.values(keys).map((key) => [key.split('.')[1]!, '🔔']))
     const messages = {
       notificationEvent: mappedMessages(NOTIFICATION_EVENT_I18N_KEYS),
       notificationEventThresholdUnit: mappedMessages(NOTIFICATION_EVENT_THRESHOLD_UNIT_I18N_KEYS),
@@ -152,7 +157,9 @@ describe('i18n coverage enforcement', () => {
     for (const locale of ['en', 'zh-CN', 'emoji'])
       write(
         'locales/sites/other/' + locale + '.ts',
-        "const messages = { other: { title: 'Other' } }; export default messages",
+        locale === 'emoji'
+          ? "const messages = { other: { title: '🗂️' } }; export default messages"
+          : "const messages = { other: { title: 'Other' } }; export default messages",
       )
     write('views/First.vue', "<template>{{ i18ns.t('relay.title') }}</template>")
     write('views/Second.vue', "<template>{{ i18ns.t('other.title') }}</template>")
@@ -213,5 +220,32 @@ describe('i18n coverage enforcement', () => {
       'count',
       'id',
     ])
+  })
+
+  it.each(['保存', 'Save', 'API', 'échec', 'Ошибка', 'خطأ', '失敗', '실패'])(
+    'rejects natural language in emoji translations: %s',
+    (text) => {
+      const { root, write } = fixture()
+      write('locales/base/emoji.ts', 'export default ' + JSON.stringify({ save: '💾 ' + text }))
+      expect(readLocaleCatalog(root).errors).toContain(
+        'base/emoji: natural language in emoji translation save',
+      )
+    },
+  )
+
+  it('allows emoji, symbols, parameters and linked keys without allowing literal text', () => {
+    expect(emojiMessageHasNaturalLanguage('ℹ️ 🈁 🅰️ 🇨🇳 1️⃣ 👩‍💻 ✅ + − × ÷ %')).toBe(false)
+    expect(emojiMessageHasNaturalLanguage('📦 {count} / {max} · {0}')).toBe(false)
+    expect(emojiMessageHasNaturalLanguage('📭 | {count} 📦 | @.lower:relay.count')).toBe(false)
+    expect(emojiMessageHasNaturalLanguage("{'✅'} {count}")).toBe(false)
+    expect(emojiMessageHasNaturalLanguage("{'Save'}")).toBe(true)
+    expect(emojiMessageHasNaturalLanguage("{'{model}'}")).toBe(true)
+    expect(emojiMessageHasNaturalLanguage("{'\\u0053ave'}")).toBe(true)
+    expect(emojiMessageHasNaturalLanguage('📭 | {count} items')).toBe(true)
+  })
+
+  it('keeps every real locale bundle valid and every emoji message free of natural language', () => {
+    const srcRoot = fileURLToPath(new URL('../../../src/', import.meta.url))
+    expect(readLocaleCatalog(srcRoot).errors).toEqual([])
   })
 })

@@ -80,6 +80,49 @@ afterEach(async () => {
 });
 
 describe("scoped model mapping channel inspection", () => {
+  it("loads an edited automatic pool despite hidden ordinary routing fields in an old draft", async () => {
+    const token = await prisma.relayToken.create({
+      data: {
+        userId: owner,
+        token: "fixture-only-" + randomUUID(),
+        routingMode: "automatic-pool",
+        automaticProxyPoolChannelId: automatic,
+      },
+    });
+    try {
+      const draft = {
+        editingTokenId: token.id,
+        routingMode: "automatic-pool" as const,
+        channelId: standalone,
+        channelConfigs: [{ channelId: standalone, priority: 0 }],
+        memberTokenConfigs: [],
+        allowedModels: "",
+        failoverConfig: { maxAcceptedChannelMultiplier: null },
+        modelMappingRules: [],
+        blockedAutomaticProxyPoolChannelIds: [],
+      };
+      const service = RelayTokenModelMappingService.getInstance();
+      const result = await service.channelOptions(owner, { draft }, request());
+      expect(result.items.map((row) => row.id).sort()).toEqual([automatic, pool].sort());
+      await expect(
+        service.channelOptions(owner, { draft, selectedIds: [standalone] }, request()),
+      ).rejects.toMatchObject({ statusCode: 403 });
+      await prisma.user.update({ where: { id: owner }, data: { permissionRemoves: [Permission.RELAY_TOKEN_READ] } });
+      await expect(service.channelOptions(owner, { draft }, request())).rejects.toMatchObject({ statusCode: 403 });
+    } finally {
+      await prisma.relayToken.delete({ where: { id: token.id } });
+    }
+  });
+  it("rejects token-policy revocation after the channel projection completes", async () => {
+    const catalog = RelayChannelCatalogIamService.getInstance(),
+      read = catalog.withRoutingSnapshot.bind(catalog);
+    vi.spyOn(catalog, "withRoutingSnapshot").mockImplementation(async (...args) => {
+      const result = await read(...args);
+      await prisma.user.update({ where: { id: owner }, data: { permissionRemoves: [Permission.RELAY_TOKEN_READ] } });
+      return result;
+    });
+    await expect(options()).rejects.toMatchObject({ statusCode: 403 });
+  });
   it("checks permissions and visibility again after warming the graph cache", async () => {
     expect((await options()).items).toHaveLength(1);
     await prisma.relayChannel.update({ where: { id: standalone }, data: { visibilityMode: "hidden" } });

@@ -35,6 +35,10 @@ class BalanceTransactionService {
     return await balanceApi.getMyBalance({})
   }
 
+  async updateMyOverdraftPreference(enabled: boolean) {
+    return await balanceApi.updateMyOverdraftPreference({ body: { enabled } })
+  }
+
   async getAllTransactions(params?: {
     userId?: string
     type?: string

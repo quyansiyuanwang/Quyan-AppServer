@@ -22,7 +22,7 @@ const globalMultiplierSchema = z.coerce
   )
   .optional();
 
-const modelPricingItemSchema = z.object({
+export const modelPricingItemSchema = z.object({
   model: z.string().trim().min(1).max(200),
   modelId: z.string().trim().min(1).max(200).optional(),
   pricingType: pricingTypeSchema.optional(),

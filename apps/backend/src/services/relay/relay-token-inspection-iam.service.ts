@@ -63,7 +63,7 @@ export class RelayTokenInspectionIamService {
   constructor(
     private readonly iam: Pick<
       IamAuthorizationService,
-      "loadPolicies" | "authorizeMany"
+      "loadPolicies" | "authorizeMany" | "evaluateLoadedPolicies"
     > = IamAuthorizationService.getInstance(),
     private readonly repository = RelayTokenInspectionRepository.getInstance(),
     private readonly permissions: Pick<PermissionService, "checkUserPermissions"> = PermissionService.getInstance(),
@@ -223,7 +223,7 @@ export class RelayTokenInspectionIamService {
         admit: RelayTokenInspectionAdmission,
       ) => Promise<U>,
     ): Promise<U> => {
-      await this.iam.loadPolicies(principal);
+      const policies = await this.iam.loadPolicies(principal);
       const userId = targetUserId ?? ("id" in selection ? await this.repository.tokenOwner(selection.id) : actorUserId);
       const oauth = request.oauthAccessToken;
       if (oauth && oauth.userId !== actorUserId) throw iamAccountDenied();
@@ -235,7 +235,7 @@ export class RelayTokenInspectionIamService {
       };
       const profile = selection.kind === "models" || mapping ? "modelRead" : "read";
       const snapshot = await this.repository.snapshot(identity, profile),
-        fingerprint = fingerprintIamPolicies(await this.iam.loadPolicies(principal));
+        fingerprint = fingerprintIamPolicies(policies);
       const keyId = request.accessKey?.id,
         keyRevision = await captureIamAccessKeyRevision(principal, keyId);
       const assertRequest = () => {
@@ -267,8 +267,16 @@ export class RelayTokenInspectionIamService {
         string,
         { action: string; resources: readonly string[]; decisions: readonly string[] }
       >();
+      // Draft inspections re-prove this fingerprint at every read boundary and
+      // before release. Reuse policies, but evaluate live resource/time conditions.
+      const evaluator = mapping
+        ? {
+            authorizeMany: (input: Parameters<IamAuthorizationService["authorizeMany"]>[0]) =>
+              this.iam.evaluateLoadedPolicies({ ...input, policies }),
+          }
+        : this.iam;
       const decide = async (operation: string, targets: readonly string[]) => {
-        const decisions = await platformCollectionDecisions(this.iam, {
+        const decisions = await platformCollectionDecisions(evaluator, {
           principal,
           action: operation,
           request,
