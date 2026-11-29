@@ -32,7 +32,7 @@ import { normalizeRelayFormats } from '@/utils/relay-formats'
 type RelayFormat = SharedRelayFormat
 import { TypedLocalStorage } from '@/utils/typedLocalStorage'
 import { Permission } from '@/constant/permission'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type {
   ImportRelayTokensResponse,
   RelayRoutingCatalogOptionDto,
@@ -431,7 +431,36 @@ export const useRelayTokenManagement = () => {
   const loadingTokens = ref(false)
   const showEditDialog = ref(false)
   const saving = ref(false)
+  const mappingInspectionLoading = ref(false)
+  const mappingInspectionPending = ref(false)
+  const mappingInspectionFailed = ref(false)
+  const setMappingInspectionState = (state: {
+    loading: boolean
+    pending: boolean
+    failed: boolean
+  }) => {
+    mappingInspectionLoading.value = state.loading
+    mappingInspectionPending.value = state.pending
+    mappingInspectionFailed.value = state.failed
+  }
+  const editFormBusy = computed(
+    () => saving.value || channelsLoading.value || mappingInspectionLoading.value,
+  )
+  const editSaveBlocked = computed(
+    () =>
+      editFormBusy.value ||
+      mappingInspectionPending.value ||
+      mappingInspectionFailed.value ||
+      Boolean(channelsLoadError.value),
+  )
+  const saveWaiters = new Set<() => void>()
+  let editorDisposed = false
+  onBeforeUnmount(() => {
+    editorDisposed = true
+    for (const cancel of saveWaiters) cancel()
+  })
   const editMode = ref<'create' | 'edit'>('create')
+  const editSession = ref(0)
   const currentEditId = ref('')
   const originalRoutingMode = ref<RelayRoutingMode>('ordered')
   const compositionModelIds = ref<string[]>([])
@@ -1064,6 +1093,7 @@ export const useRelayTokenManagement = () => {
   watch(
     () => [editForm.value.routingMode, editForm.value.automaticProxyPoolChannelId],
     () => {
+      if (channelsLoading.value) return
       if (editForm.value.routingMode !== 'automatic-pool') {
         editForm.value.blockedAutomaticProxyPoolChannelIds = []
         return
@@ -1082,6 +1112,7 @@ export const useRelayTokenManagement = () => {
   watch(
     () => editForm.value.routingMode,
     (routingMode) => {
+      if (channelsLoading.value) return
       if (routingMode !== 'ordered') return
       const orderedIds = new Set(orderedChannelOptions.value.map((channel) => channel.id))
       replaceChannelConfigs(
@@ -1099,6 +1130,7 @@ export const useRelayTokenManagement = () => {
         initSortable()
       }, 100)
     } else {
+      setMappingInspectionState({ loading: false, pending: false, failed: false })
       resetTokenChannelEditorState()
       destroySortable()
     }
@@ -1118,6 +1150,7 @@ export const useRelayTokenManagement = () => {
         chosenClass: 'sortable-chosen',
         dragClass: 'sortable-drag',
         onEnd: (evt) => {
+          if (editFormBusy.value) return
           const fromIndex = parseInt(evt.item.dataset.index ?? '-1', 10)
           const toRows = Array.from(evt.to.querySelectorAll(':scope > .channel-config-row'))
           const toIndex = toRows.indexOf(evt.item)
@@ -1143,6 +1176,7 @@ export const useRelayTokenManagement = () => {
         chosenClass: 'sortable-chosen',
         dragClass: 'sortable-drag',
         onEnd: (evt) => {
+          if (editFormBusy.value) return
           const fromIndex = parseInt(evt.item.dataset.index ?? '-1', 10)
           const toRows = Array.from(evt.to.querySelectorAll(':scope > .channel-config-row'))
           const toIndex = toRows.indexOf(evt.item)
@@ -1736,22 +1770,28 @@ export const useRelayTokenManagement = () => {
     void loadTokens()
   }
 
+  let channelsSequence = 0
   const loadChannels = async () => {
+    const sequence = ++channelsSequence
     channelsLoading.value = true
     channelsLoadError.value = null
     try {
-      channels.value = await relayChannelService.listRoutingCatalogOptions(
+      const result = await relayChannelService.listRoutingCatalogOptions(
         currentTargetUserIdForRequest.value,
       )
+      if (sequence === channelsSequence) channels.value = result
     } catch (error) {
+      if (sequence !== channelsSequence) return
       channelsLoadError.value = error
       channels.value = []
     } finally {
-      channelsLoading.value = false
+      if (sequence === channelsSequence) channelsLoading.value = false
     }
   }
 
   const openCreateDialog = () => {
+    if (saving.value) return
+    ++editSession.value
     editMode.value = 'create'
     currentEditId.value = ''
     originalRoutingMode.value = 'ordered'
@@ -1812,11 +1852,13 @@ export const useRelayTokenManagement = () => {
   }
 
   const openEditDialog = async (row: RelayTokenDto, configureCopy = false) => {
+    if (saving.value) return
     if (row.routingMode === 'composite' && !configureCopy) {
       ElMessage.warning(i18ns.t('relay.compositeImmutable'))
       return
     }
     editMode.value = configureCopy ? 'create' : 'edit'
+    ++editSession.value
     currentEditId.value = configureCopy ? '' : row.id
     originalRoutingMode.value = row.routingMode || 'ordered'
     compositionModelIds.value = []
@@ -2282,8 +2324,51 @@ export const useRelayTokenManagement = () => {
   }
 
   const handleSave = async () => {
+    if (saving.value) return
+    const session = [currentEditId.value, currentTargetUserIdForRequest.value]
+    const generation = editSession.value
     saving.value = true
     try {
+      // Let child watchers register the latest draft before inspecting readiness.
+      await nextTick()
+      const ready = await new Promise<boolean>((resolve) => {
+        let stop = () => {}
+        const finish = (value: boolean) => {
+          stop()
+          saveWaiters.delete(cancel)
+          resolve(value)
+        }
+        const cancel = () => finish(false)
+        const check = () => {
+          if (
+            editorDisposed ||
+            !showEditDialog.value ||
+            editSession.value !== generation ||
+            currentEditId.value !== session[0] ||
+            currentTargetUserIdForRequest.value !== session[1]
+          )
+            return finish(false)
+          if (channelsLoading.value || mappingInspectionPending.value) return
+          finish(true)
+        }
+        saveWaiters.add(cancel)
+        stop = watch(
+          [
+            showEditDialog,
+            editSession,
+            currentEditId,
+            currentTargetUserIdForRequest,
+            channelsLoading,
+            mappingInspectionPending,
+          ],
+          check,
+          { flush: 'post' },
+        )
+        check()
+      })
+      if (!ready) return
+      if (channelsLoadError.value || mappingInspectionFailed.value)
+        throw createUserFacingError(i18ns.t('relay.loadFailed'))
       if (
         analyzeRelayTokenModelMappingRules(editForm.value.modelMappingRules).some(
           (item) => item.severity === 'error',
@@ -3090,6 +3175,9 @@ export const useRelayTokenManagement = () => {
     loadingTokens,
     showEditDialog,
     saving,
+    editFormBusy,
+    editSaveBlocked,
+    setMappingInspectionState,
     editMode,
     editDialogSectionNames,
     showSwitchLogDialog,
@@ -3212,6 +3300,7 @@ export const useRelayTokenManagement = () => {
     handleBatchRemoveTokenChannelConfigs,
     getAvailableChannelOptions,
     channelsLoading,
+    loadChannels,
     channelsLoadError,
     getChannelOptionLabel,
     addChannelConfig,

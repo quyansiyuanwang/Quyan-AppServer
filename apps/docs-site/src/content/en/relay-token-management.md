@@ -82,6 +82,8 @@ Each token can have one or more rolling time-window rate limits (e.g. per-minute
 
 Model mapping rules belong to the current token. The source is the caller's requested model ID or matching pattern; the target is the model to use after mapping. Each rule has its own channel scope and preference, and takes effect after saving the current token. It does not change channel mapping configuration. See [Relay settings]({{DOCS_BASE_URL}}/en/relay-settings) for channel billing mappings.
 
+The edit drawer temporarily disables form operations while channel or mapping requests are running. Saving waits for pending checks to finish; refresh and retry after a loading failure. Model and mapping edits update the preview after a debounce, and older responses cannot overwrite newer input. Loaded channel-option pages and previews for identical drafts are briefly cached within the drawer, so reopening a dropdown does not reload the same page. Changing the token, target user or routing conditions clears this cache. Cached results are editing suggestions only: saving still checks current permissions and mapping scopes on the server.
+
 1. Add a source and target model. Sources accept exact model IDs and patterns containing `*` or `?`. Call with a concrete model ID, not the pattern itself.
 2. Apply the rule to all channels or select specific visible logical channels. All channels means the current token's routing scope. Selecting channels only narrows where the rule applies; it does not make hidden or unavailable channels usable.
 3. Choose mapping-first or original-first for this rule, then save. Configure composite tokens during creation or copying; saved compositions still cannot have their rules edited directly.
