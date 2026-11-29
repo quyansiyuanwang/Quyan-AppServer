@@ -16,15 +16,34 @@ export type LocaleCatalog = {
 // the same version as the runtime, without introducing a second dependency.
 const packageRequire = createRequire(import.meta.url)
 const runtimeRequire = createRequire(packageRequire.resolve('vue-i18n'))
+type MessageNode = {
+  value?: string
+  body?: MessageNode
+  cases?: MessageNode[]
+  items?: MessageNode[]
+}
 const { createParser } = runtimeRequire('@intlify/message-compiler') as {
   createParser: (options: { onError: (error: Error) => void }) => {
-    parse: (text: string) => unknown
+    parse: (text: string) => MessageNode
   }
 }
 export const messageSyntaxErrors = (text: string): string[] => {
   const errors: string[] = []
   createParser({ onError: (error) => errors.push(error.message) }).parse(text)
   return errors
+}
+
+export const emojiMessageHasNaturalLanguage = (text: string): boolean => {
+  // Inspect displayed text and literal examples, not named/list parameters or
+  // linked-message keys/modifiers. Use the runtime parser so escaped literals
+  // cannot hide letters. Some real emoji (for example ℹ️) are Unicode letters.
+  const inspect = (node: MessageNode): boolean =>
+    (typeof node.value === 'string' &&
+      /\p{L}/u.test(node.value.replace(/\p{Extended_Pictographic}/gu, ''))) ||
+    (node.body !== undefined && inspect(node.body)) ||
+    (node.cases?.some(inspect) ?? false) ||
+    (node.items?.some(inspect) ?? false)
+  return inspect(createParser({ onError: () => {} }).parse(text))
 }
 
 const locales = SUPPORTED_LOCALES
@@ -145,6 +164,8 @@ export const readLocaleCatalog = (srcRoot: string): LocaleCatalog => {
         if (!text.trim()) errors.push(bundle + '/' + locale + ': empty translation ' + key)
         for (const error of messageSyntaxErrors(text))
           errors.push(bundle + '/' + locale + ': invalid message ' + key + ': ' + error)
+        if (locale === 'emoji' && emojiMessageHasNaturalLanguage(text))
+          errors.push(bundle + '/' + locale + ': natural language in emoji translation ' + key)
       }
       for (const [key, text] of reference) {
         if (!messages.has(key)) errors.push(bundle + '/' + locale + ': missing key ' + key)
