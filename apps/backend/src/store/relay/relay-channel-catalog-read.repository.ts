@@ -63,6 +63,7 @@ export class RelayChannelCatalogReadRepository {
       // Only expand admitted pools. Both legacy members and strict children are needed;
       // the existing effective-member projection still owns override/enabled semantics.
       const scanRoots = async (authorize: boolean, admittedIds: readonly string[] = []) => {
+        const admittedSet = new Set(admittedIds);
         const rows: Prisma.RelayChannelGetPayload<{ select: typeof metadataSelect }>[] = [],
           admitted: string[] = [],
           topology: Array<{ id: string; memberIds: string[] }> = [];
@@ -82,7 +83,7 @@ export class RelayChannelCatalogReadRepository {
             });
             const outcomes = authorize
               ? await checkedDecide(batch.map((row) => relayChannelSelectionArn(principal.accountOwnerId, row.id)))
-              : batch.map((row) => (admittedIds.includes(row.id) ? "Allow" : "ImplicitDeny"));
+              : batch.map((row) => (admittedSet.has(row.id) ? "Allow" : "ImplicitDeny"));
             const allowed = batch.filter((_, index) => outcomes[index] === "Allow").map((row) => row.id);
             rows.push(...batch);
             admitted.push(...allowed);
@@ -155,6 +156,7 @@ export class RelayChannelCatalogReadRepository {
         return { rows, admitted };
       };
       const initial = scope ? await scanRoots(true) : await scan(true);
+      const initialRows = new Map(initial.rows.map((row) => [row.id, row]));
       // Shadow observes admission only; it does not hydrate any labels, model graph, or prices.
       if (!project) return undefined;
       const readVisibility = async () => {
@@ -204,14 +206,12 @@ export class RelayChannelCatalogReadRepository {
             batch.length !== ids.length ||
             batch.some(
               (row) =>
-                !initial.rows.some((old) =>
-                  same(old, {
-                    id: row.id,
-                    status: row.status,
-                    providerServiceEnabled: row.providerServiceEnabled,
-                    updateTime: row.updateTime,
-                  }),
-                ),
+                !same(initialRows.get(row.id), {
+                  id: row.id,
+                  status: row.status,
+                  providerServiceEnabled: row.providerServiceEnabled,
+                  updateTime: row.updateTime,
+                }),
             )
           )
             throw iamAccountDenied();

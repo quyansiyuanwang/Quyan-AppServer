@@ -160,6 +160,58 @@ describe("model mapping draft service authorization and projections", () => {
       includeModelCatalog: true,
     });
   });
+  it("ignores stale ordinary channels and inactive members in an automatic-pool inspection", async () => {
+    const automatic = node("auto", "automatic-proxy-pool");
+    snapshot.sources = [...snapshot.sources, automatic as unknown as RelayCatalogSource];
+    snapshot.context.graph = new Map([...snapshot.context.graph, [automatic.id, automatic]]);
+    rows = [
+      token("edited", { routingMode: "automatic-pool", channelId: "logical", automaticProxyPoolChannelId: "auto" }),
+    ];
+    const input: RelayTokenModelMappingDraftDto = {
+      routingMode: "automatic-pool",
+      channelId: "unrelated",
+      channelConfigs: [{ channelId: "unrelated", priority: 0 }],
+      memberTokenConfigs: [{ tokenId: "inactive-member", priority: 0, enabled: true }],
+      editingTokenId: "edited",
+      allowedModels: "",
+      failoverConfig: { maxAcceptedChannelMultiplier: null },
+      modelMappingRules: [],
+    };
+    const before = structuredClone(input);
+    expect(await service.channelOptions("actor", { draft: input })).toMatchObject({ total: 1 });
+    expect(admitted).toEqual(["edited"]);
+    expect(channels.withRoutingSnapshot.mock.calls.at(-1)?.[4].rootIds).toEqual(["auto"]);
+    await expect(preview(input)).resolves.toMatchObject({ total: 1 });
+    expect(input).toEqual(before);
+    await expect(
+      service.validateDraftScope(input, { userId: "actor", tokens: rows, channels: snapshot }),
+    ).rejects.toThrow("Invalid model mapping draft");
+  });
+  it("returns no candidates for a new automatic draft without an automatic pool instead of guessing one", async () => {
+    await expect(
+      service.channelOptions("actor", {
+        draft: {
+          routingMode: "automatic-pool",
+          channelId: "logical",
+          channelConfigs: [{ channelId: "logical", priority: 0 }],
+        },
+      }),
+    ).resolves.toMatchObject({ items: [], total: 0 });
+  });
+  it.each(["ordered", "composite"] as const)(
+    "clears inactive route fields for an explicit %s inspection",
+    async (routingMode) => {
+      rows = [token("member")];
+      const input: RelayTokenModelMappingDraftDto = {
+        routingMode,
+        channelId: "logical",
+        automaticProxyPoolChannelId: "unrelated",
+        memberTokenConfigs: [{ tokenId: "member", priority: 0, enabled: true }],
+      };
+      await expect(service.channelOptions("actor", { draft: input })).resolves.toMatchObject({ total: 1 });
+      expect(admitted).toEqual(routingMode === "composite" ? ["member"] : []);
+    },
+  );
   it("paginates matching logical candidates while retaining selected matches", async () => {
     const input = {
       channelConfigs: [

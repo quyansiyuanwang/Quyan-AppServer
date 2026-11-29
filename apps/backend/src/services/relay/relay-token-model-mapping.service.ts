@@ -73,6 +73,17 @@ const membersFor = (token: MappingToken) =>
     .map(({ tokenId, priority, enabled }) => ({ tokenId, priority, enabled }))
     .sort((a, b) => a.priority - b.priority || a.tokenId.localeCompare(b.tokenId));
 
+/** Inspection tolerates hidden form fields; lifecycle/save validation stays strict. */
+const inspectionDraft = (draft: RelayTokenModelMappingDraftDto): RelayTokenModelMappingDraftDto => {
+  if (draft.routingMode === undefined) return draft;
+  return {
+    ...draft,
+    ...(draft.routingMode === "ordered" ? {} : { channelId: null, channelConfigs: [] }),
+    ...(draft.routingMode === "automatic-pool" ? {} : { automaticProxyPoolChannelId: null }),
+    ...(draft.routingMode === "composite" ? {} : { memberTokenConfigs: [] }),
+  };
+};
+
 export class RelayTokenModelMappingService {
   private static instance: RelayTokenModelMappingService;
   static getInstance() {
@@ -224,6 +235,7 @@ export class RelayTokenModelMappingService {
     kind: InspectionKind,
     read: (context: Awaited<ReturnType<RelayTokenModelMappingService["paths"]>> & { root: MappingToken }) => Promise<T>,
   ): Promise<T> {
+    draft = inspectionDraft(draft);
     const ids = [
       ...new Set([
         ...(draft.editingTokenId ? [draft.editingTokenId] : []),
@@ -258,7 +270,7 @@ export class RelayTokenModelMappingService {
                   if (edge.status !== 1) throw iamAccountDenied();
                   if (!targets.has(edge.tokenId)) next.add(edge.tokenId);
                 }
-            frontier = await admit([...next].sort());
+            frontier = next.size ? await admit([...next].sort()) : [];
           }
         };
         await hydrate(initial);

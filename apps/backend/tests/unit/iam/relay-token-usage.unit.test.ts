@@ -18,7 +18,7 @@ import { evaluatePolicies } from "@/iam/evaluator/policy-evaluator";
 import { collectIamRoutes } from "../../../scripts/iam/route-inventory";
 import type { TypedRequest } from "@/types/express";
 const mode = env.security.iamAuthorizationMode;
-const iam = { loadPolicies: vi.fn(), authorizeMany: vi.fn() },
+const iam = { loadPolicies: vi.fn(), authorizeMany: vi.fn(), evaluateLoadedPolicies: vi.fn() },
   repository = {
     snapshot: vi.fn(),
     tokenOwner: vi.fn(),
@@ -48,6 +48,7 @@ beforeEach(() => {
   iam.authorizeMany.mockImplementation(async ({ resources }) =>
     resources.map(() => ({ decision: "Allow", reason: "fixture", matchedStatements: [] })),
   );
+  iam.evaluateLoadedPolicies.mockImplementation((input) => iam.authorizeMany(input));
   repository.snapshot.mockResolvedValue({ users: [] });
   repository.tokenOwner.mockResolvedValue("actor");
   repository.target.mockResolvedValue({ id: "token", userId: "actor", status: 1, updateTime: new Date(0) });
@@ -59,6 +60,25 @@ afterEach(() => {
   env.security.iamAuthorizationMode = mode;
 });
 describe("model mapping native inspection admission", () => {
+  it("reuses loaded policies for decisions while rechecking their fingerprint before release", async () => {
+    await service.modelMapping("model-mapping-channel-options", "actor", [], undefined, request(), project);
+    expect(iam.evaluateLoadedPolicies).toHaveBeenCalled();
+    expect(iam.evaluateLoadedPolicies.mock.calls.every(([input]) => input.policies.length === 0)).toBe(true);
+    // Initialization plus three boundary proofs; decisions do not reload policies.
+    expect(iam.loadPolicies).toHaveBeenCalledTimes(4);
+    project.mockImplementation(async () => {
+      iam.loadPolicies.mockResolvedValue([
+        {
+          policyId: "revoked-fixture",
+          document: legacyPermissionsToPrincipalPolicy([Permission.RELAY_TOKEN_READ], "owner", "actor")!,
+        },
+      ]);
+      return {};
+    });
+    await expect(
+      service.modelMapping("model-mapping-channel-options", "actor", [], undefined, request(), project),
+    ).rejects.toMatchObject({ statusCode: 403 });
+  });
   it.each(["legacy", "shadow", "enforce"])(
     "requires explicit draft admission in %s mode even without token IDs",
     async (rollout) => {

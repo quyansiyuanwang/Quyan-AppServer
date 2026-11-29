@@ -25,6 +25,49 @@ describe('relayTokenService', () => {
     vi.clearAllMocks()
   })
 
+  it.each(['ordered', 'automatic-pool', 'composite'] as const)(
+    'clears hidden routing fields from %s mapping inspections without mutating the form',
+    async (routingMode) => {
+      requestMock.post.mockResolvedValue({ data: { items: [], total: 0, page: 1, pageSize: 20 } })
+      const draft = {
+        routingMode,
+        channelId: 'ordinary',
+        channelConfigs: [{ channelId: 'ordinary', priority: 0 }],
+        automaticProxyPoolChannelId: 'automatic',
+        memberTokenConfigs: [{ tokenId: 'member', priority: 0, enabled: true }],
+        targetUserId: ' owner ',
+      }
+      const before = structuredClone(draft)
+      const expected = {
+        ...draft,
+        targetUserId: 'owner',
+        ...(routingMode === 'ordered' ? {} : { channelId: null, channelConfigs: [] }),
+        ...(routingMode === 'automatic-pool' ? {} : { automaticProxyPoolChannelId: null }),
+        ...(routingMode === 'composite' ? {} : { memberTokenConfigs: [] }),
+      }
+      await relayTokenService.getModelMappingChannelOptions({ draft })
+      await relayTokenService.previewModelMapping({
+        draft,
+        requestModel: 'model',
+        requestFormat: 'openai-chat-completions',
+      })
+      for (const [, input] of requestMock.post.mock.calls)
+        expect(input.body.draft).toEqual(expected)
+      expect(draft).toEqual(before)
+    },
+  )
+
+  it('preserves omitted routing fields and explicit policy clearing in partial inspection drafts', async () => {
+    requestMock.post.mockResolvedValue({ data: { items: [], total: 0, page: 1, pageSize: 20 } })
+    const draft = { editingTokenId: 'current', failoverConfig: null }
+    await relayTokenService.getModelMappingChannelOptions({ draft })
+    expect(requestMock.post).toHaveBeenLastCalledWith(
+      expectOperation('RelayControllerTokenModelMappingChannelOptions'),
+      { body: { draft: { ...draft, targetUserId: undefined } } },
+      undefined,
+    )
+  })
+
   it('returns the same singleton instance from constructor getInstance', () => {
     const serviceConstructor = (relayTokenService as any).constructor
 
@@ -197,5 +240,4 @@ describe('relayTokenService', () => {
       undefined,
     )
   })
-
 })
