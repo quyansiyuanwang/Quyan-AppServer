@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Decimal } from "@prisma/client/runtime/library";
 import { BalanceService } from "../../../src/services/billing/balance.service";
 import { BadRequestError, NotFoundError } from "../../../src/util/errors";
+import type { TypedRequest } from "../../../src/types/express";
 
 describe("BalanceService", () => {
   const balanceRepository = {
@@ -9,6 +10,7 @@ describe("BalanceService", () => {
     findAccountsByUserIds: vi.fn(),
     recharge: vi.fn(),
     findTransactions: vi.fn(),
+    updateOverdraftPreference: vi.fn(),
   };
 
   const userRepository = {
@@ -18,12 +20,13 @@ describe("BalanceService", () => {
   const BalanceServiceCtor = BalanceService as unknown as new (...args: any[]) => BalanceService;
 
   const overdraft = { resolve: vi.fn() };
+  const userMutationIam = { prepare: vi.fn() };
   const service = new BalanceServiceCtor(
     balanceRepository,
     userRepository,
     undefined,
     undefined,
-    undefined,
+    userMutationIam,
     undefined,
     overdraft,
   );
@@ -32,6 +35,8 @@ describe("BalanceService", () => {
     vi.clearAllMocks();
     overdraft.resolve.mockResolvedValue({
       limit: new Decimal(20),
+      enabled: false,
+      effectiveLimit: new Decimal(0),
       categories: ["relay", "chat"],
       calculationError: false,
     });
@@ -78,11 +83,20 @@ describe("BalanceService", () => {
       createTime: new Date(),
       updateTime: new Date(),
       overdraftRule: { mode: "percent", percent: 20 },
+      overdraftEnabled: true,
     };
     balanceRepository.findAccountByUserId.mockResolvedValue(account);
+    overdraft.resolve.mockResolvedValue({
+      enabled: true,
+      limit: new Decimal(20),
+      effectiveLimit: new Decimal(20),
+      categories: ["relay", "chat"],
+      calculationError: false,
+    });
     const result = await service.getMyBalance("u-1");
     expect(overdraft.resolve).toHaveBeenCalledWith(account);
     expect(result.overdraft).toEqual({
+      enabled: true,
       overdraftLimit: 20,
       usedOverdraft: used,
       remainingOverdraft: remaining,
@@ -95,13 +109,43 @@ describe("BalanceService", () => {
     expect(result).not.toHaveProperty("totalRecharged");
   });
 
-  it("shows default credit for an uninitialized account without creating an account", async () => {
+  it("shows assigned credit as disabled for an uninitialized account without creating an account", async () => {
     balanceRepository.findAccountByUserId.mockResolvedValue(null);
     const result = await service.getMyBalance("u-new");
     expect(result.userId).toBe("u-new");
-    expect(result.overdraft).toMatchObject({ accountActive: true, remainingOverdraft: 20 });
+    expect(result.overdraft).toMatchObject({
+      enabled: false,
+      overdraftLimit: 20,
+      usedOverdraft: 0,
+      accountActive: true,
+      remainingOverdraft: 0,
+    });
     expect(balanceRepository.recharge).not.toHaveBeenCalled();
+    expect(balanceRepository.updateOverdraftPreference).not.toHaveBeenCalled();
   });
+
+  it.each([0, -5.1234, -25])(
+    "keeps assigned credit and existing debt visible when disabled at balance %s",
+    async (balance) => {
+      balanceRepository.findAccountByUserId.mockResolvedValue({
+        id: "account-1",
+        userId: "u-1",
+        status: 1,
+        overdraftEnabled: false,
+        balance: new Decimal(balance),
+      });
+      const result = await service.getMyBalance("u-1");
+      expect(result.balance).toBe(balance);
+      expect(result.overdraft).toMatchObject({
+        enabled: false,
+        overdraftLimit: 20,
+        usedOverdraft: Math.max(0, -balance),
+        remainingOverdraft: 0,
+        categories: ["relay", "chat"],
+        accountActive: true,
+      });
+    },
+  );
 
   it.each([
     { limit: 0, categories: ["relay"], calculationError: false, status: 1 },
@@ -117,7 +161,12 @@ describe("BalanceService", () => {
       createTime: new Date(),
       updateTime: new Date(),
     });
-    overdraft.resolve.mockResolvedValue({ ...policy, limit: new Decimal(policy.limit) });
+    overdraft.resolve.mockResolvedValue({
+      ...policy,
+      enabled: true,
+      limit: new Decimal(policy.limit),
+      effectiveLimit: new Decimal(policy.limit),
+    });
     const result = await service.getMyBalance("u-1");
     expect(result.overdraft).toMatchObject({
       remainingOverdraft: 0,
@@ -131,6 +180,87 @@ describe("BalanceService", () => {
     balanceRepository.findAccountByUserId.mockResolvedValue(null);
     overdraft.resolve.mockRejectedValueOnce(new Error("Policy is unavailable"));
     await expect(service.getMyBalance("u-1")).rejects.toThrow("Policy is unavailable");
+  });
+
+  const selfRequest = () =>
+    ({
+      user: { userId: "u-1" },
+      authContext: { principalUserId: "u-1", accountOwnerId: "u-1" },
+      headers: {},
+    }) as unknown as TypedRequest;
+
+  it.each([true, false])(
+    "updates the self preference to %s through the IAM guard and returns current debt",
+    async (enabled) => {
+      const request = selfRequest();
+      const guard = { recheck: vi.fn() };
+      userMutationIam.prepare.mockResolvedValue(guard);
+      balanceRepository.findAccountByUserId.mockResolvedValue({
+        id: "account-1",
+        userId: "u-1",
+        status: 1,
+        balance: new Decimal(-5),
+        overdraftEnabled: enabled,
+      });
+      overdraft.resolve.mockResolvedValue({
+        enabled,
+        limit: new Decimal(20),
+        effectiveLimit: new Decimal(enabled ? 20 : 0),
+        categories: ["relay", "chat"],
+        calculationError: false,
+      });
+
+      const result = await service.updateMyOverdraftPreference("u-1", { enabled }, request);
+
+      expect(userMutationIam.prepare).toHaveBeenCalledExactlyOnceWith(
+        "quyan:balance:UpdateOverdraftPreference",
+        "u-1",
+        request,
+      );
+      expect(balanceRepository.updateOverdraftPreference).toHaveBeenCalledExactlyOnceWith("u-1", enabled, guard);
+      expect(balanceRepository.findAccountByUserId.mock.invocationCallOrder[0]).toBeGreaterThan(
+        balanceRepository.updateOverdraftPreference.mock.invocationCallOrder[0]!,
+      );
+      expect(result.balance).toBe(-5);
+      expect(result.overdraft).toMatchObject({
+        enabled,
+        overdraftLimit: 20,
+        usedOverdraft: 5,
+        remainingOverdraft: enabled ? 15 : 0,
+      });
+    },
+  );
+
+  it.each([{}, { enabled: "false" }, { enabled: 1 }, { enabled: null }, { enabled: true, userId: "other" }])(
+    "rejects an invalid preference before authorization or writing: %j",
+    async (body) => {
+      await expect(service.updateMyOverdraftPreference("u-1", body, selfRequest())).rejects.toThrow(BadRequestError);
+      expect(userMutationIam.prepare).not.toHaveBeenCalled();
+      expect(balanceRepository.updateOverdraftPreference).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["missing", "foreign", "assumed-role"])(
+    "rejects %s identity before updating the preference",
+    async (identity) => {
+      const request = selfRequest();
+      if (identity === "foreign") request.user!.userId = "other";
+      if (identity === "assumed-role") request.authContext!.principalUserId = "other";
+      await expect(
+        service.updateMyOverdraftPreference("u-1", { enabled: true }, identity === "missing" ? undefined : request),
+      ).rejects.toMatchObject({ statusCode: 403 });
+      expect(userMutationIam.prepare).not.toHaveBeenCalled();
+      expect(balanceRepository.updateOverdraftPreference).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not write or reload the balance when preference authorization fails", async () => {
+    userMutationIam.prepare.mockRejectedValueOnce(new Error("Preference denied"));
+    await expect(service.updateMyOverdraftPreference("u-1", { enabled: true }, selfRequest())).rejects.toThrow(
+      "Preference denied",
+    );
+    expect(balanceRepository.updateOverdraftPreference).not.toHaveBeenCalled();
+    expect(balanceRepository.findAccountByUserId).not.toHaveBeenCalled();
   });
 
   it("throws when recharge amount is zero", async () => {

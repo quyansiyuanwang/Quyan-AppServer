@@ -413,6 +413,31 @@ describe('useRelaySettingsManagement', () => {
     wrapper.unmount()
   })
 
+  it('ignores model discovery results after upstream credentials change', async () => {
+    const { api, wrapper } = await mountComposable()
+    api.openEditChannelDialog(
+      createChannelRow({ id: 'stale-probe', allowedFormats: 'openai-chat-completions' }),
+    )
+    let finish!: (value: unknown) => void
+    listUpstreamModelsMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+    )
+    const pending = api.probeUpstreamModels('openai')
+    api.channelForm.value.openaiUpstreamApiKey = 'fixture-new-key'
+    finish({
+      format: 'openai',
+      models: [{ id: 'old-model', matched: true, pricingModel: 'old-model' }],
+    })
+    await pending
+    expect(api.upstreamModelProbeResults.openai).toEqual([])
+    expect(api.selectedUpstreamProbeModels.openai).toEqual([])
+    expect(api.upstreamModelProbeLoading.openai).toBe(false)
+    wrapper.unmount()
+  })
+
   it('loads pooled edit state with auto allowed-model mode and null thresholds', async () => {
     const { api, wrapper } = await mountComposable()
 

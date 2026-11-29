@@ -353,6 +353,9 @@ const en = {
     notFoundByIp: "IP {{ip}} is not blacklisted",
   },
   relay: {
+    pricingApplicationPriceInvalid: "Price must be no greater than {{max}} and have at most {{scale}} decimal places",
+    pricingApplicationConflict:
+      "The model already exists, you have a pending application for it, or this application has already been reviewed. Refresh and try again.",
     aiRequestLogInvalidCursor: "Invalid AI request log cursor or content location",
     aiRequestLogNotFound: "AI request log not found",
     channelDeleted: "Channel deleted successfully",

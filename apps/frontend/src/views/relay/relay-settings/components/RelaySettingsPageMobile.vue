@@ -510,6 +510,14 @@
                               {{ row.model || i18ns.t('ServerConfigView.modelNamePlaceholder') }}
                             </div>
                             <div class="flex items-center gap-1.5 shrink-0">
+                              <el-button
+                                v-if="canCloneModelPricing"
+                                type="primary"
+                                link
+                                size="small"
+                                @click.stop="cloneModelRateAt(index)"
+                                >{{ i18ns.t('relay.cloneModelPricing') }}</el-button
+                              >
                               <el-tag
                                 size="small"
                                 :type="row.pricingType === 'per-request' ? 'warning' : 'success'"
@@ -1199,6 +1207,8 @@ const {
   getModelRateRowKey,
   editingRowIndex,
   addModelRate,
+  cloneModelRateAt,
+  canCloneModelPricing,
   saving,
   save,
   importText,

@@ -1,5 +1,5 @@
 import { iamAccountDenied } from "../users/iam-account-principal";
-import { assertIamAccountUserMutation } from "../users/iam-account-user-mutation";
+import { assertIamAccountUserMutation, type IamAccountUserMutationGuard } from "../users/iam-account-user-mutation";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/config/database";
 import { Decimal } from "@prisma/client/runtime/library";
@@ -8,7 +8,7 @@ import type { BalanceStore, RechargeParams } from "./balance.store";
 import { NotificationService } from "@/services/notification/notification.service";
 import { NotificationPreferenceRepository } from "@/store/notification/notification-preference.repository";
 import { NotificationEvent } from "@/constant/notification-event";
-import { applyBalanceAccountMutation } from "./balance-account-mutation";
+import { applyBalanceAccountMutation, lockBalanceAccount } from "./balance-account-mutation";
 
 export type { RechargeParams } from "./balance.store";
 
@@ -30,6 +30,18 @@ export class BalanceRepository implements BalanceStore {
 
     return prisma.balanceAccount.findMany({
       where: { userId: { in: userIds } },
+    });
+  }
+
+  async updateOverdraftPreference(userId: string, enabled: boolean, guard: IamAccountUserMutationGuard): Promise<void> {
+    if (guard.principal.subjectUserId !== userId || guard.principal.principalUserId !== userId)
+      throw iamAccountDenied();
+    await prisma.$transaction(async (tx) => {
+      await assertIamAccountUserMutation(tx, guard, userId);
+      const account = await lockBalanceAccount(tx, userId, true);
+      if (!account || account.status !== 1) throw iamAccountDenied();
+      await tx.balanceAccount.update({ where: { userId }, data: { overdraftEnabled: enabled } });
+      await assertIamAccountUserMutation(tx, guard, userId);
     });
   }
 

@@ -61,7 +61,12 @@ describe("UsageChargeService", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    overdraft.resolve.mockResolvedValue({ categories: ["relay", "chat"], limit: 0 });
+    overdraft.resolve.mockResolvedValue({
+      categories: ["relay", "chat"],
+      limit: 10,
+      enabled: false,
+      effectiveLimit: 0,
+    });
     distributedLockService.runWithLock.mockImplementation(async (_key: string, task: () => Promise<any>) => task());
   });
 
@@ -93,9 +98,9 @@ describe("UsageChargeService", () => {
     expect(relayProxyRepository.findBalanceAccountByUserId).toHaveBeenCalledWith("user-1");
   });
 
-  it("returns false when no coverage and non-positive balance", async () => {
+  it.each([0, -1, -10])("rejects balance %s with assigned credit when overdraft is disabled", async (balance) => {
     monthlyPassService.hasActiveCoverage.mockResolvedValue(false);
-    relayProxyRepository.findBalanceAccountByUserId.mockResolvedValue({ balance: 0 });
+    relayProxyRepository.findBalanceAccountByUserId.mockResolvedValue({ balance, status: 1, overdraftEnabled: false });
 
     const result = await service.hasCoverageOrPositiveBalance({
       userId: "user-1",
@@ -104,6 +109,7 @@ describe("UsageChargeService", () => {
     });
 
     expect(result).toBe(false);
+    expect(overdraft.initialize).not.toHaveBeenCalled();
   });
 
   it("defaults balanceChargeMode to strict when omitted", async () => {
@@ -121,8 +127,12 @@ describe("UsageChargeService", () => {
   });
   it("admits a negative balance only for allowed categories with remaining shared credit", async () => {
     monthlyPassService.hasActiveCoverage.mockResolvedValue(false);
-    relayProxyRepository.findBalanceAccountByUserId.mockResolvedValue({ balance: -9, status: 1 });
-    overdraft.resolve.mockResolvedValue({ categories: ["relay"], limit: 10 });
+    relayProxyRepository.findBalanceAccountByUserId.mockResolvedValue({
+      balance: -9,
+      status: 1,
+      overdraftEnabled: true,
+    });
+    overdraft.resolve.mockResolvedValue({ categories: ["relay"], limit: 10, enabled: true, effectiveLimit: 10 });
     const input = { userId: "user-1", modelName: "fixture-model", channelId: "channel-1" };
     await expect(service.hasCoverageOrPositiveBalance(input)).resolves.toBe(true);
     await expect(service.hasCoverageOrPositiveBalance({ ...input, category: "chat" })).resolves.toBe(false);
@@ -131,14 +141,32 @@ describe("UsageChargeService", () => {
     relayProxyRepository.findBalanceAccountByUserId.mockResolvedValue({ balance: 10, status: 0 });
     await expect(service.hasCoverageOrPositiveBalance(input)).resolves.toBe(false);
   });
-  it("initializes an account admitted through the default credit policy", async () => {
+  it("does not admit or initialize a missing account through assigned default credit", async () => {
     monthlyPassService.hasActiveCoverage.mockResolvedValue(false);
     relayProxyRepository.findBalanceAccountByUserId.mockResolvedValue(null);
-    overdraft.resolve.mockResolvedValue({ categories: ["relay"], limit: 10 });
     await expect(
       service.hasCoverageOrPositiveBalance({ userId: "new-user", modelName: "fixture-model", channelId: "channel-1" }),
-    ).resolves.toBe(true);
-    expect(overdraft.initialize).toHaveBeenCalledWith("new-user");
+    ).resolves.toBe(false);
+    expect(overdraft.resolve).toHaveBeenCalledWith(null);
+    expect(overdraft.initialize).not.toHaveBeenCalled();
+  });
+
+  it("stops admitting existing debt after overdraft is disabled", async () => {
+    monthlyPassService.hasActiveCoverage.mockResolvedValue(false);
+    relayProxyRepository.findBalanceAccountByUserId.mockResolvedValue({
+      balance: -5,
+      status: 1,
+      overdraftEnabled: true,
+    });
+    overdraft.resolve.mockResolvedValueOnce({ categories: ["relay"], limit: 10, enabled: true, effectiveLimit: 10 });
+    const input = { userId: "user-1", modelName: "fixture-model", channelId: "channel-1" };
+    await expect(service.hasCoverageOrPositiveBalance(input)).resolves.toBe(true);
+    relayProxyRepository.findBalanceAccountByUserId.mockResolvedValue({
+      balance: -5,
+      status: 1,
+      overdraftEnabled: false,
+    });
+    await expect(service.hasCoverageOrPositiveBalance(input)).resolves.toBe(false);
   });
 
   it("preserves explicit balanceChargeMode when provided", async () => {

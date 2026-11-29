@@ -54,19 +54,28 @@ export class BalanceOverdraftRepository {
     } catch {
       calculationError = true;
     }
-    return { rule, categories, limit, calculationError, defaultVersion: defaults.version };
+    const enabled = account?.overdraftEnabled === true;
+    return {
+      rule,
+      categories,
+      limit,
+      enabled,
+      effectiveLimit: enabled ? limit : new Decimal(0),
+      calculationError,
+      defaultVersion: defaults.version,
+    };
   }
   async available(userId: string, category: BalanceOverdraftCategory) {
     const account = await this.account(userId);
     if (account && account.status !== 1) return false;
     const policy = await this.resolve(account);
-    const limit = policy.categories.includes(category) ? policy.limit : new Decimal(0);
+    const limit = policy.categories.includes(category) ? policy.effectiveLimit : new Decimal(0);
     const admitted = new Decimal(account?.balance ?? 0).plus(limit).gt(0);
     if (admitted && !account) await this.initialize(userId);
     return admitted;
   }
   async minimum(account: BalanceAccount, category: BalanceOverdraftCategory, tx: Prisma.TransactionClient) {
     const policy = await this.resolve(account, tx);
-    return policy.categories.includes(category) ? policy.limit.negated() : new Decimal(0);
+    return policy.categories.includes(category) ? policy.effectiveLimit.negated() : new Decimal(0);
   }
 }

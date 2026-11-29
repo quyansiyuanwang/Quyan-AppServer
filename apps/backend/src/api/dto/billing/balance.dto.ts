@@ -9,6 +9,8 @@ export interface BalanceAccountResponse {
 }
 
 export interface BalanceOverdraftSummary {
+  /** 用户是否主动启用超额消费，缺省或未初始化时为 false。 */
+  enabled?: boolean;
   /** 当前生效的超额消费上限，单位：曲。 */
   overdraftLimit: number;
   /** 当前负余额已占用的额度；可能超过上限。 */
@@ -17,8 +19,13 @@ export interface BalanceOverdraftSummary {
   remainingOverdraft: number;
   categories: BalanceOverdraftCategory[];
   calculationError: boolean;
-  /** 未初始化的账户仍可使用默认规则；被停用的已有账户不可消费。 */
+  /** 未初始化账户视为正常，但不自动开启超额消费。 */
   accountActive: boolean;
+}
+
+export interface UpdateOverdraftPreferenceRequest {
+  /** 是否允许使用管理员授予的超额消费额度；不会修改授予额度或已有欠费。 */
+  enabled: boolean;
 }
 
 export interface MyBalanceAccountResponse extends BalanceAccountResponse {

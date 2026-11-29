@@ -348,7 +348,7 @@ describe('token owned mapping rules', () => {
     expect(previewMock).toHaveBeenCalledTimes(3)
   })
 
-  it('invalidates and rechecks preview and channel candidates when the edited multiplier ceiling changes', async () => {
+  it('rechecks preview without reloading channels when the edited multiplier ceiling changes', async () => {
     const { editor, draft } = mountEditor()
     editor.findAllComponents(ElSelect).at(-2)!.vm.$emit('update:modelValue', 'friendly')
     await tick()
@@ -357,12 +357,12 @@ describe('token owned mapping rules', () => {
     await flushPromises()
     expect(editor.findComponent(ElTable).exists()).toBe(false)
     await tick()
-    for (const request of [previewMock, candidatesMock])
-      expect(request).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          draft: expect.objectContaining({ failoverConfig: { maxAcceptedChannelMultiplier: 2.5 } }),
-        }),
-      )
+    expect(previewMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        draft: expect.objectContaining({ failoverConfig: { maxAcceptedChannelMultiplier: 2.5 } }),
+      }),
+    )
+    expect(candidatesMock).toHaveBeenCalledTimes(1)
     draft.value.failoverConfig.maxAcceptedChannelMultiplier = null
     await tick()
     expect(previewMock).toHaveBeenLastCalledWith(
@@ -370,6 +370,93 @@ describe('token owned mapping rules', () => {
         draft: expect.objectContaining({ failoverConfig: { maxAcceptedChannelMultiplier: null } }),
       }),
     )
+  })
+
+  it('keeps preloaded candidates while model text, preference and preview-only policies change', async () => {
+    const { rules, draft } = mountEditor()
+    await tick()
+    expect(candidatesMock).toHaveBeenCalledTimes(1)
+    rules.value[0]!.source = 'changed-*'
+    rules.value[0]!.target = 'another-model'
+    rules.value[0]!.preference = 'original-first'
+    Object.assign(draft.value, {
+      allowedModels: 'another-model',
+      requestFormatTransforms: [
+        { sourceFormat: 'anthropic', targetFormat: 'openai-chat-completions' },
+      ],
+    })
+    await tick()
+    expect(candidatesMock).toHaveBeenCalledTimes(1)
+    rules.value.push({ source: '', target: '', preference: 'mapping-first' })
+    await tick()
+    expect(candidatesMock).toHaveBeenCalledTimes(1)
+    draft.value.memberTokenConfigs[0]!.enabled = false
+    await tick()
+    expect(candidatesMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('shares in-flight preloads with repeated dropdown opens and allows retries after failure', async () => {
+    const pending = deferred<{
+      items: { id: string; name: string }[]
+      total: number
+      page: number
+      pageSize: number
+    }>()
+    candidatesMock.mockReturnValueOnce(pending.promise)
+    const { editor } = mountEditor()
+    await tick()
+    const scope = editor.findAllComponents(ElSelect)[1]!
+    scope.vm.$emit('visible-change', true)
+    scope.vm.$emit('visible-change', true)
+    await flushPromises()
+    expect(candidatesMock).toHaveBeenCalledTimes(1)
+    pending.resolve({
+      items: [{ id: 'channel-a', name: 'Fresh channel' }],
+      total: 1,
+      page: 1,
+      pageSize: 20,
+    })
+    await flushPromises()
+    expect(
+      editor.findAllComponents(ElOption).some((item) => item.props('label') === 'Fresh channel'),
+    ).toBe(true)
+    candidatesMock.mockRejectedValueOnce(new Error('fixture-only failure'))
+    scope.vm.$emit('visible-change', true)
+    await flushPromises()
+    expect(editor.text()).toContain(i18ns.t('relay.loadFailed'))
+    scope.vm.$emit('visible-change', true)
+    await flushPromises()
+    expect(candidatesMock).toHaveBeenCalledTimes(3)
+    expect(editor.text()).not.toContain(i18ns.t('relay.loadFailed'))
+  })
+
+  it('discards a pending candidate response when switching tokens, including switching back', async () => {
+    const pending = deferred<{
+      items: { id: string; name: string }[]
+      total: number
+      page: number
+      pageSize: number
+    }>()
+    candidatesMock.mockReturnValueOnce(pending.promise)
+    const { editor, draft } = mountEditor()
+    await tick()
+    draft.value.editingTokenId = 'different'
+    await tick()
+    draft.value.editingTokenId = 'current'
+    await tick()
+    expect(candidatesMock).toHaveBeenCalledTimes(3)
+    pending.resolve({
+      items: [{ id: 'channel-a', name: 'Stale token channel' }],
+      total: 1,
+      page: 1,
+      pageSize: 20,
+    })
+    await flushPromises()
+    expect(
+      editor
+        .findAllComponents(ElOption)
+        .some((item) => item.props('label') === 'Stale token channel'),
+    ).toBe(false)
   })
 
   it.each(['zh-CN', 'en', 'emoji'] as const)(

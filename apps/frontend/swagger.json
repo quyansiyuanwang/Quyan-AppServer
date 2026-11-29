@@ -23599,6 +23599,198 @@
 				}
 			}
 		},
+		"/v1/model-pricing/applications": {
+			"post": {
+				"operationId": "ModelPricingApplicationControllerCreateModelPricingApplication",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ModelPricingApplicationDto"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Model Pricing Applications"
+				],
+				"security": [
+					{
+						"jwt": []
+					}
+				],
+				"parameters": [],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/CreateModelPricingApplicationRequest"
+							}
+						}
+					}
+				},
+				"X-Replay-Protected": true
+			},
+			"get": {
+				"operationId": "ModelPricingApplicationControllerListModelPricingApplications",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ModelPricingApplicationListResponse"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Model Pricing Applications"
+				],
+				"security": [
+					{
+						"jwt": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "query",
+						"name": "page",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "pageSize",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "reviewStatus",
+						"required": false,
+						"schema": {
+							"$ref": "#/components/schemas/ModelPricingApplicationStatus"
+						}
+					}
+				]
+			}
+		},
+		"/v1/model-pricing/applications/mine": {
+			"get": {
+				"operationId": "ModelPricingApplicationControllerListMyModelPricingApplications",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ModelPricingApplicationListResponse"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Model Pricing Applications"
+				],
+				"security": [
+					{
+						"jwt": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "query",
+						"name": "page",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "pageSize",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "reviewStatus",
+						"required": false,
+						"schema": {
+							"$ref": "#/components/schemas/ModelPricingApplicationStatus"
+						}
+					}
+				]
+			}
+		},
+		"/v1/model-pricing/applications/{id}/review": {
+			"post": {
+				"operationId": "ModelPricingApplicationControllerReviewModelPricingApplication",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ModelPricingApplicationDto"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Model Pricing Applications"
+				],
+				"security": [
+					{
+						"jwt": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/ReviewModelPricingApplicationRequest"
+							}
+						}
+					}
+				},
+				"X-Replay-Protected": true,
+				"X-Two-Factor-Challenge": {
+					"required": true,
+					"purpose": "stepup",
+					"method": "code"
+				}
+			}
+		},
 		"/v1/relay/ai-request-logs": {
 			"get": {
 				"operationId": "AIRequestLogControllerList",
@@ -34842,6 +35034,44 @@
 					}
 				],
 				"parameters": []
+			}
+		},
+		"/v1/balance/account/overdraft-preference": {
+			"post": {
+				"operationId": "BalanceControllerUpdateMyOverdraftPreference",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/MyBalanceAccountResponse"
+								}
+							}
+						}
+					}
+				},
+				"description": "Enable or disable use of the current user's assigned overdraft credit. Defaults to disabled.",
+				"tags": [
+					"Balance"
+				],
+				"security": [
+					{
+						"jwt": []
+					}
+				],
+				"parameters": [],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/UpdateOverdraftPreferenceRequest"
+							}
+						}
+					}
+				},
+				"X-Replay-Protected": true
 			}
 		},
 		"/v1/balance/usage": {
@@ -62587,6 +62817,134 @@
 				"type": "object",
 				"additionalProperties": false
 			},
+			"ModelPricingApplicationStatus": {
+				"type": "string",
+				"enum": [
+					"pending",
+					"approved",
+					"rejected"
+				]
+			},
+			"ModelPricingApplicationDto": {
+				"properties": {
+					"id": {
+						"type": "string"
+					},
+					"submittedByUserId": {
+						"type": "string"
+					},
+					"proposedPricing": {
+						"$ref": "#/components/schemas/ModelPricingItemDto"
+					},
+					"finalPricing": {
+						"$ref": "#/components/schemas/ModelPricingItemDto"
+					},
+					"description": {
+						"type": "string"
+					},
+					"reviewStatus": {
+						"$ref": "#/components/schemas/ModelPricingApplicationStatus"
+					},
+					"reviewedByUserId": {
+						"type": "string"
+					},
+					"reviewedAt": {
+						"type": "string",
+						"format": "date-time"
+					},
+					"reviewReason": {
+						"type": "string"
+					},
+					"modelPricingId": {
+						"type": "string"
+					},
+					"createTime": {
+						"type": "string",
+						"format": "date-time"
+					},
+					"updateTime": {
+						"type": "string",
+						"format": "date-time"
+					}
+				},
+				"required": [
+					"id",
+					"submittedByUserId",
+					"proposedPricing",
+					"reviewStatus",
+					"createTime",
+					"updateTime"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"CreateModelPricingApplicationRequest": {
+				"properties": {
+					"pricing": {
+						"$ref": "#/components/schemas/ModelPricingItemDto"
+					},
+					"description": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"pricing"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"ModelPricingApplicationListResponse": {
+				"properties": {
+					"items": {
+						"items": {
+							"$ref": "#/components/schemas/ModelPricingApplicationDto"
+						},
+						"type": "array"
+					},
+					"page": {
+						"type": "number",
+						"format": "double"
+					},
+					"pageSize": {
+						"type": "number",
+						"format": "double"
+					},
+					"total": {
+						"type": "number",
+						"format": "double"
+					}
+				},
+				"required": [
+					"items",
+					"page",
+					"pageSize",
+					"total"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"ReviewModelPricingApplicationRequest": {
+				"properties": {
+					"action": {
+						"type": "string",
+						"enum": [
+							"approve",
+							"reject"
+						]
+					},
+					"pricing": {
+						"$ref": "#/components/schemas/ModelPricingItemDto"
+					},
+					"reason": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"action"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
 			"AIRequestLogAuthState": {
 				"type": "string",
 				"enum": [
@@ -69304,6 +69662,10 @@
 			},
 			"BalanceOverdraftSummary": {
 				"properties": {
+					"enabled": {
+						"type": "boolean",
+						"description": "用户是否主动启用超额消费，缺省或未初始化时为 false。"
+					},
 					"overdraftLimit": {
 						"type": "number",
 						"format": "double",
@@ -69330,7 +69692,7 @@
 					},
 					"accountActive": {
 						"type": "boolean",
-						"description": "未初始化的账户仍可使用默认规则；被停用的已有账户不可消费。"
+						"description": "未初始化账户视为正常，但不自动开启超额消费。"
 					}
 				},
 				"required": [
@@ -69375,6 +69737,19 @@
 					"balance",
 					"createTime",
 					"updateTime"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"UpdateOverdraftPreferenceRequest": {
+				"properties": {
+					"enabled": {
+						"type": "boolean",
+						"description": "是否允许使用管理员授予的超额消费额度；不会修改授予额度或已有欠费。"
+					}
+				},
+				"required": [
+					"enabled"
 				],
 				"type": "object",
 				"additionalProperties": false

@@ -17,7 +17,7 @@ export default defineDocsPage({
     'zh-CN': '说明余额与超额消费额度查看、兑换充值、生成兑换码、直接转账和账户资金流水。',
   },
   tags: ['balance', 'overdraft', 'redemption', 'gift-code', 'transfer', 'transaction'],
-  updatedAt: '2026-11-23',
+  updatedAt: '2026-11-30',
   content: {
     en: contentEn,
     'zh-CN': contentZh,

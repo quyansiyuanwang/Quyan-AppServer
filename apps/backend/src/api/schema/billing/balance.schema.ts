@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export const updateOverdraftPreferenceBodySchema = z.object({ enabled: z.boolean() }).strict();
+
 const BALANCE_TRANSACTION_MAX_QUERY_RANGE_DAYS = 30;
 const BALANCE_TRANSACTION_MAX_QUERY_RANGE_MS = BALANCE_TRANSACTION_MAX_QUERY_RANGE_DAYS * 24 * 60 * 60 * 1000;
 

@@ -81,6 +81,22 @@ beforeEach(() => {
   mocks.setSystem.mockResolvedValue(undefined)
 })
 describe('independent relay configuration editing', () => {
+  it('tracks unsaved pricing changes across initial load, save, and discard reload', async () => {
+    const api = useRelayGlobalConfiguration(vi.fn().mockResolvedValue(undefined))
+    expect(api.hasUnsavedConfiguration.value).toBe(false)
+    await api.loadConfig()
+    expect(api.hasUnsavedConfiguration.value).toBe(false)
+    api.modelRates.value[0]!.inputPrice = 3
+    expect(api.hasUnsavedConfiguration.value).toBe(true)
+    await api.save()
+    expect(api.hasUnsavedConfiguration.value).toBe(false)
+    api.modelRates.value[0]!.inputPrice = 4
+    expect(api.hasUnsavedConfiguration.value).toBe(true)
+    await api.loadConfig()
+    expect(api.hasUnsavedConfiguration.value).toBe(false)
+    expect(api.modelRates.value[0]!.inputPrice).toBe(1)
+  })
+
   it('defaults an omitted legacy policy but never overwrites a malformed returned policy', async () => {
     const legacy = system()
     mocks.getSystem.mockResolvedValue({ ...legacy, requestHeaderPolicy: undefined })

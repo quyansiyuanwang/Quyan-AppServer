@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import {
   RELAY_DEFAULT_REQUEST_HEADER_POLICY,
   normalizeRelayRequestHeaderPolicy,
@@ -38,8 +38,8 @@ export function useRelayGlobalConfiguration(afterRelaySave: () => Promise<void>)
     saving = ref(false)
   const relayConfigurationLoaded = ref(false),
     systemRelayConfigurationLoaded = ref(false)
-  let relaySnapshot: RelayPayload | null = null
-  let systemSnapshot: SetRelayConfigDto | null = null
+  const relaySnapshot = shallowRef<RelayPayload | null>(null)
+  const systemSnapshot = shallowRef<SetRelayConfigDto | null>(null)
   const modelRates = ref<ModelRateRow[]>([])
   const globalMultiplier = ref(1),
     uptimeStatusUrl = ref(''),
@@ -119,8 +119,8 @@ export function useRelayGlobalConfiguration(afterRelaySave: () => Promise<void>)
     loading.value = true
     relayConfigurationLoaded.value = false
     systemRelayConfigurationLoaded.value = false
-    relaySnapshot = null
-    systemSnapshot = null
+    relaySnapshot.value = null
+    systemSnapshot.value = null
     try {
       await Promise.all([
         (async () => {
@@ -156,7 +156,7 @@ export function useRelayGlobalConfiguration(afterRelaySave: () => Promise<void>)
               cacheReadMultiplier: row.cacheReadMultiplier ?? 0.1,
               supportedFormats: normalizeSupportedFormats(row.supportedFormats),
             }))
-            relaySnapshot = clone(currentRelay())
+            relaySnapshot.value = clone(currentRelay())
             relayConfigurationLoaded.value = true
           } catch (error) {
             showError(error, i18ns.t('ServerConfigView.loadFailed'))
@@ -178,7 +178,7 @@ export function useRelayGlobalConfiguration(afterRelaySave: () => Promise<void>)
             relayCustomKeyMaxTokensPerUser.value = config.customKeyMaxTokensPerUser
             relayCustomKeyCreateLimitWindowMinutes.value = config.customKeyCreateLimitWindowMinutes
             relayCustomKeyCreateLimitMaxCount.value = config.customKeyCreateLimitMaxCount
-            systemSnapshot = clone(currentSystem())
+            systemSnapshot.value = clone(currentSystem())
             systemRelayConfigurationLoaded.value = true
           } catch (error) {
             showError(error, i18ns.t('ServerConfigView.loadFailed'))
@@ -194,13 +194,13 @@ export function useRelayGlobalConfiguration(afterRelaySave: () => Promise<void>)
     if (saving.value || loading.value) return
     saving.value = true
     try {
-      const current = relaySnapshot ? clone(currentRelay()) : null
+      const current = relaySnapshot.value ? clone(currentRelay()) : null
       // Only touched fields are sent; modelRates is a checked whole-list replacement.
       const patch =
-        current && relaySnapshot
+        current && relaySnapshot.value
           ? (Object.fromEntries(
               Object.entries(current).filter(
-                ([key, value]) => !equal(value, relaySnapshot![key as keyof RelayPayload]),
+                ([key, value]) => !equal(value, relaySnapshot.value![key as keyof RelayPayload]),
               ),
             ) as RelayPayload)
           : null
@@ -230,11 +230,11 @@ export function useRelayGlobalConfiguration(afterRelaySave: () => Promise<void>)
           return
         }
       }
-      if (systemSnapshot && !normalizeRelayRequestHeaderPolicy(requestHeaderPolicy.value)) {
+      if (systemSnapshot.value && !normalizeRelayRequestHeaderPolicy(requestHeaderPolicy.value)) {
         ElMessage.error(i18ns.t('relay.forwardedRequestHeadersInvalid'))
         return
       }
-      const system = systemSnapshot ? clone(currentSystem()) : null
+      const system = systemSnapshot.value ? clone(currentSystem()) : null
       if (system?.requestHeaderPolicy)
         system.requestHeaderPolicy = normalizeRelayRequestHeaderPolicy(system.requestHeaderPolicy)!
       const tasks: { scope: 'relay' | 'system'; run: () => Promise<unknown> }[] = []
@@ -243,15 +243,15 @@ export function useRelayGlobalConfiguration(afterRelaySave: () => Promise<void>)
           scope: 'relay',
           run: async () => {
             await relayConfigService.updateRelayConfig(patch)
-            relaySnapshot = current
+            relaySnapshot.value = current
           },
         })
-      if (system && !equal(system, systemSnapshot))
+      if (system && !equal(system, systemSnapshot.value))
         tasks.push({
           scope: 'system',
           run: async () => {
             await configService.setRelayConfig(system)
-            systemSnapshot = system
+            systemSnapshot.value = system
           },
         })
       if (!tasks.length) {
@@ -315,5 +315,10 @@ export function useRelayGlobalConfiguration(afterRelaySave: () => Promise<void>)
     monitorConfigs,
     loadConfig,
     save,
+    hasUnsavedConfiguration: computed(
+      () =>
+        Boolean(relaySnapshot.value && !equal(currentRelay(), relaySnapshot.value)) ||
+        Boolean(systemSnapshot.value && !equal(currentSystem(), systemSnapshot.value)),
+    ),
   }
 }

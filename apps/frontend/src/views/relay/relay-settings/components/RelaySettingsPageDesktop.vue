@@ -483,8 +483,16 @@
                         <span v-else style="color: #909399; font-size: 12px">-</span>
                       </template>
                     </el-table-column>
-                    <el-table-column :label="i18ns.t('actions')" min-width="80">
+                    <el-table-column :label="i18ns.t('actions')" min-width="150" fixed="right">
                       <template #default="{ $index }">
+                        <el-button
+                          v-if="canCloneModelPricing"
+                          type="primary"
+                          link
+                          size="small"
+                          @click.stop="cloneModelRateAt($index)"
+                          >{{ i18ns.t('relay.cloneModelPricing') }}</el-button
+                        >
                         <el-button
                           type="danger"
                           link
@@ -872,6 +880,8 @@ const {
   getModelRateRowKey,
   editingRowIndex,
   addModelRate,
+  cloneModelRateAt,
+  canCloneModelPricing,
   saving,
   save,
   importText,

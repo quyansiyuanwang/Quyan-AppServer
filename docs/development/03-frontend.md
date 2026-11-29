@@ -177,6 +177,7 @@ View 组件
 - 类型安全的翻译键（`I18nENAvailableKeys` 确保所有语言文件键结构一致）
 - 辅助函数：`i18ns.t()`, `i18ns.tref()`, `i18ns.tf()`, `i18ns.tc()`
 - 新增用户可见文案或后端 `messageKey` 时，同步维护 `zh-CN`、`en`、`emoji`；前端不能把未本地化的后端英文错误当作正式文案。
+- `emoji.ts` 的翻译值只能使用 Emoji、数字和符号，不得夹带中文、英文或其他自然语言。保留与英文一致的业务插值参数（如 `{count}`）；参数名、链接键和代码标识符不属于显示文案，引用的消息仍须符合此规则。`pnpm --filter @quyan/frontend i18n:check` 会检查所有翻译分包，包括转义的字面量示例。
 
 ## Relay 混池编辑
 

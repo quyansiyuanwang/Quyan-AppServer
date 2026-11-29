@@ -6,6 +6,7 @@ import type {
   RelayTokenModelMappingPreviewDto,
   RelayTokenModelMappingChannelOptionsRequest,
   RelayTokenModelMappingChannelOptionsDto,
+  RelayTokenModelMappingDraftDto,
 } from '@/client/types.gen'
 import { useRequestStore } from '@/stores/request'
 import { CustomCode } from '@/constant/custom-code'
@@ -40,6 +41,21 @@ class RelayTokenService {
 
   private normalizeTargetUserId(targetUserId?: string) {
     return targetUserId?.trim() || undefined
+  }
+
+  private normalizeModelMappingDraft(draft: RelayTokenModelMappingDraftDto) {
+    const normalized = { ...draft, targetUserId: this.normalizeTargetUserId(draft.targetUserId) }
+    // Hidden form fields survive mode changes. Clear them explicitly so the server
+    // cannot inherit an incompatible saved route while inspecting the draft.
+    if (draft.routingMode !== undefined) {
+      if (draft.routingMode !== 'ordered') {
+        normalized.channelId = null
+        normalized.channelConfigs = []
+      }
+      if (draft.routingMode !== 'automatic-pool') normalized.automaticProxyPoolChannelId = null
+      if (draft.routingMode !== 'composite') normalized.memberTokenConfigs = []
+    }
+    return normalized
   }
 
   private unwrapResponse<T>(result: { code?: number; message?: string; data?: T } | T): T {
@@ -89,10 +105,7 @@ class RelayTokenService {
       await relayApi.previewTokenModelMapping({
         body: {
           ...data,
-          draft: {
-            ...data.draft,
-            targetUserId: this.normalizeTargetUserId(data.draft.targetUserId),
-          },
+          draft: this.normalizeModelMappingDraft(data.draft),
         },
       }),
     )
@@ -105,10 +118,7 @@ class RelayTokenService {
       await relayApi.tokenModelMappingChannelOptions({
         body: {
           ...data,
-          draft: {
-            ...data.draft,
-            targetUserId: this.normalizeTargetUserId(data.draft.targetUserId),
-          },
+          draft: this.normalizeModelMappingDraft(data.draft),
         },
       }),
     )
