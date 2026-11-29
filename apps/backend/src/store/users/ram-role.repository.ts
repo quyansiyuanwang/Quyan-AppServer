@@ -11,6 +11,7 @@ import type {
   UpdateRamRoleInput,
 } from "./ram-role.store";
 import { Prisma, type RamRole, type RamRoleSession } from "@prisma/client";
+import { readIamUserRoleIds } from "./iam-role-membership-read";
 
 const ACTIVE_WHERE = { status: AccountStatus.ACTIVE } as const;
 
@@ -180,29 +181,22 @@ export class RamRoleRepository implements RamRoleStore {
   }
 
   async listRoleIdsForUser(userId: string, groupId?: string | null): Promise<string[]> {
+    if (userId) return readIamUserRoleIds(userId, groupId);
     const scope = await this.resolveRoleBindingScope(userId, groupId);
     if (!scope) return [];
     const { accountOwnerId, effectiveGroupId } = scope;
-    const [userBindings, groupBindings] = await Promise.all([
-      userId
-        ? prisma.ramUserRoleBinding.findMany({
-            where: { userId, accountOwnerId, ...ACTIVE_WHERE, role: { accountOwnerId, ...ACTIVE_WHERE } },
-            select: { roleId: true },
-          })
-        : Promise.resolve([]),
-      effectiveGroupId
-        ? prisma.ramGroupRoleBinding.findMany({
-            where: {
-              groupId: effectiveGroupId,
-              accountOwnerId,
-              ...ACTIVE_WHERE,
-              role: { accountOwnerId, ...ACTIVE_WHERE },
-            },
-            select: { roleId: true },
-          })
-        : Promise.resolve([]),
-    ]);
-    return [...new Set([...userBindings, ...groupBindings].map((binding) => binding.roleId))];
+    const groupBindings = effectiveGroupId
+      ? await prisma.ramGroupRoleBinding.findMany({
+          where: {
+            groupId: effectiveGroupId,
+            accountOwnerId,
+            ...ACTIVE_WHERE,
+            role: { accountOwnerId, ...ACTIVE_WHERE },
+          },
+          select: { roleId: true },
+        })
+      : [];
+    return [...new Set(groupBindings.map((binding) => binding.roleId))];
   }
 
   async listRoleBindingsForUser(

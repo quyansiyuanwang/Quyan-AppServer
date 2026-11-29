@@ -79,6 +79,7 @@ describe("persisted account isolation for role grants and legacy projections", (
     await attach(owner, owner, groupRole, [Permission.RAM_USER_UPDATE]);
     await attach(foreign, foreign, otherRole, [Permission.RAM_USER_DELETE]);
     const bindings = await repository.listRoleBindingsForUser(actor, groupId);
+    expect((await repository.listRoleIdsForUser(actor, groupId)).sort()).toEqual([roleId, groupRole].sort());
     expect(bindings.map((entry) => entry.id).sort()).toEqual([direct.id, grouped.id].sort());
     expect(bindings.flatMap((entry) => entry.permissions).sort()).toEqual(
       [Permission.RAM_USER_READ, Permission.RAM_USER_UPDATE].sort(),
@@ -95,6 +96,7 @@ describe("persisted account isolation for role grants and legacy projections", (
       await bind(wrong === "binding" ? foreign : owner, id);
       await attach(owner, owner, id);
       expect(await repository.listRoleBindingsForUser(actor, groupId)).toEqual([]);
+      expect(await repository.listRoleIdsForUser(actor, groupId)).toEqual([]);
       expect((await authorize()).decision).toBe("ImplicitDeny");
       expect((await PermissionService.getInstance().getUserFullPermissions(actor))?.effectivePermissions).not.toContain(
         Permission.RAM_USER_READ,
@@ -106,6 +108,7 @@ describe("persisted account isolation for role grants and legacy projections", (
     await bindGroup(wrong === "binding" ? foreign : owner, id);
     await attach(owner, owner, id);
     expect(await repository.listRoleBindingsForUser(actor, groupId)).toEqual([]);
+    expect(await repository.listRoleIdsForUser(actor, groupId)).toEqual([]);
     expect((await authorize()).decision).toBe("ImplicitDeny");
   });
   it.each(["attachment", "policy"])("never projects a foreign %s as legacy role permissions", async (wrong) => {
@@ -136,6 +139,7 @@ describe("persisted account isolation for role grants and legacy projections", (
     await bindGroup(owner, roleId, otherGroup);
     await attach();
     expect(await repository.listRoleBindingsForUser(actor, otherGroup)).toEqual([]);
+    expect(await repository.listRoleIdsForUser(actor, otherGroup)).toEqual([]);
     expect((await authorize()).decision).toBe("ImplicitDeny");
   });
   it("does not inherit a foreign private group's roles through a corrupt user membership", async () => {
@@ -144,6 +148,7 @@ describe("persisted account isolation for role grants and legacy projections", (
     await bindGroup(owner, roleId, otherGroup);
     await attach();
     expect(await repository.listRoleBindingsForUser(actor, otherGroup)).toEqual([]);
+    expect(await repository.listRoleIdsForUser(actor, otherGroup)).toEqual([]);
   });
   it.each([0, -1])("returns no roles for an inactive subject (%s)", async (status) => {
     await bind();
@@ -151,6 +156,7 @@ describe("persisted account isolation for role grants and legacy projections", (
     await attach();
     await prisma.user.update({ where: { id: actor }, data: { status } });
     expect(await repository.listRoleBindingsForUser(actor, groupId)).toEqual([]);
+    expect(await repository.listRoleIdsForUser(actor, groupId)).toEqual([]);
   });
   it.each(["group", "role", "user-binding", "group-binding", "attachment", "policy"])(
     "excludes inactive %s grants",
@@ -168,12 +174,65 @@ describe("persisted account isolation for role grants and legacy projections", (
         await prisma.ramPolicyAttachment.update({ where: { id: attachment.id }, data: { status: 0 } });
       if (kind === "policy") await prisma.ramPolicy.update({ where: { id: attachment.policyId }, data: { status: 0 } });
       const bindings = await repository.listRoleBindingsForUser(actor, groupId);
+      expect((await repository.listRoleIdsForUser(actor, groupId)).sort()).toEqual(
+        [...new Set(bindings.map((binding) => binding.roleId))].sort(),
+      );
       if (kind === "role") expect(bindings).toEqual([]);
       if (["group", "group-binding"].includes(kind)) expect(bindings.map((entry) => entry.source)).toEqual(["user"]);
       if (kind === "user-binding") expect(bindings.map((entry) => entry.source)).toEqual(["group"]);
       if (["attachment", "policy"].includes(kind)) expect(bindings.flatMap((entry) => entry.permissions)).toEqual([]);
     },
   );
+});
+
+describe("live joined role membership reads", () => {
+  it("deduplicates direct/group roles and preserves roles without policy attachments", async () => {
+    await bind();
+    await bindGroup();
+    expect(await repository.listRoleIdsForUser(actor, groupId)).toEqual([roleId]);
+    expect(await repository.listRoleIdsForUser(actor)).toEqual([roleId]);
+  });
+
+  it.each(["user-binding", "group-binding", "role"])("sees %s revocation on the next read", async (kind) => {
+    const direct = kind === "user-binding" ? await bind() : undefined;
+    const grouped = kind === "group-binding" ? await bindGroup() : undefined;
+    if (kind === "role") await bind();
+    expect(await repository.listRoleIdsForUser(actor, groupId)).toEqual([roleId]);
+    if (direct) await prisma.ramUserRoleBinding.delete({ where: { id: direct.id } });
+    if (grouped) await prisma.ramGroupRoleBinding.delete({ where: { id: grouped.id } });
+    if (kind === "role") await prisma.ramRole.update({ where: { id: roleId }, data: { status: 0 } });
+    expect(await repository.listRoleIdsForUser(actor, groupId)).toEqual([]);
+  });
+
+  it("does not inherit a stale supplied group after persisted membership changes", async () => {
+    await bind();
+    const groupedRole = await role();
+    await bindGroup(owner, groupedRole);
+    expect((await repository.listRoleIdsForUser(actor, groupId)).sort()).toEqual([roleId, groupedRole].sort());
+    await prisma.user.update({ where: { id: actor }, data: { groupId: null } });
+    expect(await repository.listRoleIdsForUser(actor, groupId)).toEqual([roleId]);
+  });
+
+  it("derives root account scope from persisted identity", async () => {
+    await bind(owner, roleId, owner);
+    expect(await repository.listRoleIdsForUser(owner)).toEqual([roleId]);
+    expect(await repository.listRoleIdsForUser(foreign)).toEqual([]);
+  });
+
+  it("rejects user/group case aliases and treats SQL metacharacters as values", async () => {
+    await bindGroup();
+    expect(await repository.listRoleIdsForUser(actor.toUpperCase(), groupId)).toEqual([]);
+    expect(await repository.listRoleIdsForUser(actor, groupId.toUpperCase())).toEqual([]);
+    expect(await repository.listRoleIdsForUser("' OR 1=1 --", groupId)).toEqual([]);
+    expect(await repository.listRoleIdsForUser(actor, "' OR 1=1 --")).toEqual([]);
+  });
+
+  it("retains account-owned group-only projection without a fictitious user", async () => {
+    const privateGroup = await group(owner);
+    await bindGroup(owner, roleId, privateGroup);
+    expect(await repository.listRoleIdsForUser("", privateGroup)).toEqual([roleId]);
+    expect(await repository.listRoleIdsForUser("", groupId)).toEqual([]);
+  });
 });
 
 describe("target-account managed group projections", () => {
