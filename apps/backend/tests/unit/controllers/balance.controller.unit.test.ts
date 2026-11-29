@@ -3,6 +3,21 @@ import type { TypedRequest } from "../../../src/types/express";
 import { BalanceController } from "../../../src/api/controllers/v1/billing/balance.controller";
 
 describe("BalanceController", () => {
+  it("updates the overdraft preference only for the authenticated account", async () => {
+    const controller = Object.create(BalanceController.prototype) as BalanceController;
+    const result = { userId: "self", balance: -5, overdraft: { enabled: false } };
+    const updateMyOverdraftPreference = vi.fn().mockResolvedValue(result);
+    Object.assign(controller, { balanceService: { updateMyOverdraftPreference } });
+    const request = {
+      user: { userId: "self" },
+      query: { userId: "other" },
+      body: { enabled: false, userId: "other" },
+    } as unknown as TypedRequest;
+    const body = { enabled: false };
+    await expect(controller.updateMyOverdraftPreference(body, request)).resolves.toEqual(result);
+    expect(updateMyOverdraftPreference).toHaveBeenCalledExactlyOnceWith("self", body, request);
+  });
+
   it("returns overdraft details only for the authenticated account", async () => {
     const controller = Object.create(BalanceController.prototype) as BalanceController;
     const result = { userId: "self", balance: 10, overdraft: { overdraftLimit: 20 } };

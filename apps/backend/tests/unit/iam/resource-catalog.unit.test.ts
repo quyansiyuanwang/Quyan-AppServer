@@ -71,6 +71,7 @@ describe("IAM service and resource catalog", () => {
       "quyan:user:GetCurrentUser",
       "quyan:notification:ListEvents",
       "quyan:balance:GetAccount",
+      "quyan:balance:UpdateOverdraftPreference",
       "quyan:balance:GetUsage",
       "quyan:balance:GetTransferConfig",
       "quyan:balance:ListGiftCodes",

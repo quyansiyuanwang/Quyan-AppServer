@@ -335,9 +335,8 @@ export class BalanceController extends Controller {
       resourceKind: "single-resource",
       resource: iamAuthenticatedUserResourceResolver,
     }),
-    replayProtectionMiddleware,
-    validateBody(updateOverdraftPreferenceBodySchema),
   )
+  @Middlewares(replayProtectionMiddleware, validateBody(updateOverdraftPreferenceBodySchema))
   public async updateMyOverdraftPreference(
     @Body() body: UpdateOverdraftPreferenceRequest,
     @Request() request: TypedRequest,

@@ -11,6 +11,8 @@ const {
   getUsageStatisticsMock,
   getConsumptionAmountMock,
   getMyBalanceMock,
+  updateMyOverdraftPreferenceMock,
+  confirmMock,
   getMyTransactionsMock,
   redeemCodeMock,
   setUserInfoMock,
@@ -28,6 +30,8 @@ const {
   getUsageStatisticsMock: vi.fn(),
   getConsumptionAmountMock: vi.fn(),
   getMyBalanceMock: vi.fn(),
+  updateMyOverdraftPreferenceMock: vi.fn(),
+  confirmMock: vi.fn(),
   getMyTransactionsMock: vi.fn(),
   redeemCodeMock: vi.fn(),
   setUserInfoMock: vi.fn(),
@@ -55,6 +59,7 @@ vi.mock('@/service/balanceTransactionService', () => ({
     getUsageStatistics: getUsageStatisticsMock,
     getConsumptionAmount: getConsumptionAmountMock,
     getMyBalance: getMyBalanceMock,
+    updateMyOverdraftPreference: updateMyOverdraftPreferenceMock,
     getMyTransactions: getMyTransactionsMock,
   },
 }))
@@ -88,6 +93,7 @@ vi.mock('@/utils/sessionDB', () => ({
 }))
 
 vi.mock('@/utils/elementPlusRuntime', () => ({
+  ElMessageBox: { confirm: confirmMock },
   ElMessage: {
     error: messageErrorMock,
     success: messageSuccessMock,
@@ -203,6 +209,12 @@ const mountView = async (view = BalanceHistoryView) => {
         'el-form-item': defineComponent({ template: '<div><slot /></div>' }),
         'el-input': defineComponent({ template: '<input />' }),
         'el-button': defineComponent({ template: '<button><slot /></button>' }),
+        'el-switch': defineComponent({
+          props: { modelValue: Boolean, disabled: Boolean, loading: Boolean },
+          emits: ['change'],
+          template:
+            '<button role="switch" :aria-checked="modelValue" :disabled="disabled || loading" @click="$emit(\'change\', !modelValue)" />',
+        }),
         'el-divider': defineComponent({ template: '<hr />' }),
         'el-progress': defineComponent({ template: '<div class="el-progress-stub" />' }),
         'el-icon': defineComponent({ template: '<i><slot /></i>' }),
@@ -224,6 +236,8 @@ describe('BalanceHistoryView', () => {
     sessionGetItemMock.mockResolvedValue(false)
     sessionSetItemMock.mockResolvedValue(undefined)
     sessionRemoveItemMock.mockResolvedValue(undefined)
+    confirmMock.mockReset().mockResolvedValue('confirm')
+    updateMyOverdraftPreferenceMock.mockReset()
   })
 
   afterEach(() => {
@@ -233,6 +247,7 @@ describe('BalanceHistoryView', () => {
 
   const setupCredit = (overrides: Record<string, unknown> = {}) => {
     const overdraft = {
+      enabled: true,
       overdraftLimit: 20,
       usedOverdraft: 5.1234,
       remainingOverdraft: 14.8766,
@@ -266,6 +281,7 @@ describe('BalanceHistoryView', () => {
   })
 
   it.each([
+    [{ enabled: false, remainingOverdraft: 0 }, 'userDisabled'],
     [{ overdraftLimit: 0, remainingOverdraft: 0 }, 'disabled'],
     [{ categories: [], remainingOverdraft: 0 }, 'disabled'],
     [{ accountActive: false, remainingOverdraft: 0 }, 'accountInactive'],
@@ -277,6 +293,149 @@ describe('BalanceHistoryView', () => {
     expect(wrapper.find('[role="status"]').text()).toBe(
       i18ns.t(`balance.overdraft.${status}` as any),
     )
+    wrapper.unmount()
+  })
+
+  it('keeps assigned credit disabled until the user confirms and the server accepts enabling it', async () => {
+    const overdraft = setupCredit({ enabled: false, remainingOverdraft: 0 })
+    const wrapper = await mountView()
+    const control = wrapper.get('[role="switch"]')
+    expect(control.attributes('aria-checked')).toBe('false')
+    expect(wrapper.get('[data-credit="limit"] dd').text()).toContain('20')
+    expect(wrapper.get('[data-credit="remaining"] dd').text()).toContain('0')
+    expect(updateMyOverdraftPreferenceMock).not.toHaveBeenCalled()
+
+    let confirm!: (value: string) => void
+    confirmMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          confirm = resolve
+        }),
+    )
+    let save!: (value: unknown) => void
+    updateMyOverdraftPreferenceMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          save = resolve
+        }),
+    )
+    await control.trigger('click')
+    expect(confirmMock).toHaveBeenCalledWith(
+      i18ns.t('balance.overdraft.enableConfirm'),
+      i18ns.t('balance.overdraft.enableTitle'),
+      expect.objectContaining({ type: 'warning', closeOnClickModal: false }),
+    )
+    expect(updateMyOverdraftPreferenceMock).not.toHaveBeenCalled()
+    expect(control.attributes('aria-checked')).toBe('false')
+    expect((control.element as HTMLButtonElement).disabled).toBe(true)
+    await (wrapper.vm as any).updateOverdraftPreference(true)
+    await (wrapper.vm as any).refreshBalanceAndStats()
+    expect(confirmMock).toHaveBeenCalledTimes(1)
+    expect(getMyBalanceMock).toHaveBeenCalledTimes(1)
+
+    confirm('confirm')
+    await flushPromises()
+    expect(updateMyOverdraftPreferenceMock).toHaveBeenCalledExactlyOnceWith(true)
+    expect(control.attributes('aria-checked')).toBe('false')
+    await (wrapper.vm as any).updateOverdraftPreference(true)
+    await (wrapper.vm as any).refreshBalanceAndStats()
+    expect(updateMyOverdraftPreferenceMock).toHaveBeenCalledTimes(1)
+    expect(getMyBalanceMock).toHaveBeenCalledTimes(1)
+    save({
+      data: {
+        balance: -5.1234,
+        overdraft: { ...overdraft, enabled: true, remainingOverdraft: 14.8766 },
+      },
+    })
+    await flushPromises()
+    expect(control.attributes('aria-checked')).toBe('true')
+    expect((control.element as HTMLButtonElement).disabled).toBe(false)
+    expect(wrapper.get('[data-credit="remaining"] dd').text()).toContain('14.8766')
+    expect(messageSuccessMock).toHaveBeenCalledWith(i18ns.t('balance.overdraft.saved'))
+    wrapper.unmount()
+  })
+
+  it('does not enable credit or send a request when confirmation is cancelled', async () => {
+    setupCredit({ enabled: false, remainingOverdraft: 0 })
+    confirmMock.mockRejectedValueOnce('cancel')
+    const wrapper = await mountView()
+    await wrapper.get('[role="switch"]').trigger('click')
+    await flushPromises()
+    expect(updateMyOverdraftPreferenceMock).not.toHaveBeenCalled()
+    expect(wrapper.get('[role="switch"]').attributes('aria-checked')).toBe('false')
+    expect((wrapper.get('[role="switch"]').element as HTMLButtonElement).disabled).toBe(false)
+    expect(messageErrorMock).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('disables credit without confirmation and preserves the outstanding debt', async () => {
+    const overdraft = setupCredit()
+    updateMyOverdraftPreferenceMock.mockResolvedValueOnce({
+      data: {
+        balance: -5.1234,
+        overdraft: { ...overdraft, enabled: false, remainingOverdraft: 0 },
+      },
+    })
+    const wrapper = await mountView()
+    await wrapper.get('[role="switch"]').trigger('click')
+    await flushPromises()
+    expect(confirmMock).not.toHaveBeenCalled()
+    expect(updateMyOverdraftPreferenceMock).toHaveBeenCalledExactlyOnceWith(false)
+    expect(wrapper.get('[role="switch"]').attributes('aria-checked')).toBe('false')
+    expect(wrapper.get('[data-credit="used"] dd').text()).toContain('5.1234')
+    expect(wrapper.get('[data-credit="remaining"] dd').text()).toContain('0')
+    expect(wrapper.get('[role="status"]').text()).toBe(i18ns.t('balance.overdraft.userDisabled'))
+    expect(setUserInfoMock).toHaveBeenLastCalledWith({ balance: -5.1234 })
+    wrapper.unmount()
+  })
+
+  it.each(['request failure', 'missing response', 'inconsistent response'])(
+    'preserves the existing preference on %s',
+    async (failure) => {
+      const notice = vi.spyOn(requestErrorNotice, 'showRequestErrorNotice')
+      setupCredit()
+      if (failure === 'request failure')
+        updateMyOverdraftPreferenceMock.mockRejectedValueOnce(new Error('Unavailable'))
+      else
+        updateMyOverdraftPreferenceMock.mockResolvedValueOnce({
+          data: failure === 'missing response' ? undefined : { overdraft: { enabled: true } },
+        })
+      const wrapper = await mountView()
+      await wrapper.get('[role="switch"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.get('[role="switch"]').attributes('aria-checked')).toBe('true')
+      expect((wrapper.get('[role="switch"]').element as HTMLButtonElement).disabled).toBe(false)
+      expect(wrapper.get('[data-credit="remaining"] dd').text()).toContain('14.8766')
+      expect(notice).toHaveBeenCalledWith(
+        expect.any(Error),
+        i18ns.t('balance.overdraft.saveFailed'),
+      )
+      expect(messageSuccessMock).not.toHaveBeenCalled()
+      notice.mockRestore()
+      wrapper.unmount()
+    },
+  )
+
+  it.each([{ accountActive: false }, { enabled: undefined }])(
+    'does not permit preference updates for unsupported accounts: %j',
+    async (overrides) => {
+      setupCredit(overrides)
+      const wrapper = await mountView()
+      expect((wrapper.get('[role="switch"]').element as HTMLButtonElement).disabled).toBe(true)
+      await (wrapper.vm as any).updateOverdraftPreference(false)
+      expect(updateMyOverdraftPreferenceMock).not.toHaveBeenCalled()
+      expect(confirmMock).not.toHaveBeenCalled()
+      wrapper.unmount()
+    },
+  )
+
+  it('ignores unchanged and non-boolean preference values', async () => {
+    setupCredit()
+    const wrapper = await mountView()
+    for (const value of [true, 'false', 0])
+      await (wrapper.vm as any).updateOverdraftPreference(value)
+    expect(updateMyOverdraftPreferenceMock).not.toHaveBeenCalled()
+    expect(confirmMock).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
@@ -297,6 +456,9 @@ describe('BalanceHistoryView', () => {
     await flushPromises()
     expect(wrapper.find('[data-credit="remaining"] dd').text()).toContain('—')
     expect(wrapper.find('.balance-credit').attributes('aria-busy')).toBe('true')
+    expect((wrapper.get('[role="switch"]').element as HTMLButtonElement).disabled).toBe(true)
+    await (wrapper.vm as any).updateOverdraftPreference(false)
+    expect(updateMyOverdraftPreferenceMock).not.toHaveBeenCalled()
     rejectLoad(new Error('Balance credit refresh unavailable'))
     await refresh
     await flushPromises()
@@ -482,6 +644,7 @@ describe('BalanceHistoryView', () => {
   it('cycles total, local-calendar today, and seven-day consumption independently of the list', async () => {
     getConsumptionAmountMock.mockResolvedValueOnce(1.25).mockResolvedValueOnce(6.5)
     const wrapper = await mountConsumptionView()
+    expect(wrapper.find('[role="switch"]').exists()).toBe(false)
     const metric = wrapper.find('.usage-metric')
     const switchButton = metric.find('button')
     const initialLabel = metric.find('dt span').text()

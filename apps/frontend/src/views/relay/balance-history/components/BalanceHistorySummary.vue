@@ -133,7 +133,9 @@ const trends = computed(
     >
       <h2>{{ i18ns.t('balance.overdraft.title') }}</h2>
       <div class="balance-credit__control">
-        <span id="balance-overdraft-switch-label">{{ i18ns.t('balance.overdraft.useCredit') }}</span>
+        <span id="balance-overdraft-switch-label">{{
+          i18ns.t('balance.overdraft.useCredit')
+        }}</span>
         <el-switch
           :model-value="overdraft?.enabled === true"
           :loading="savingOverdraftPreference"
