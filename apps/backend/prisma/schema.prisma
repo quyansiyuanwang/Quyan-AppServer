@@ -2368,6 +2368,7 @@ model BalanceAccount {
   overdraftRule         Json?
   overdraftCategories   Json?
   overdraftVersion      Int      @default(0)
+  overdraftEnabled      Boolean  @default(false)
 
   user User @relation(fields: [userId], references: [id])
 

@@ -13,6 +13,8 @@ const {
   userInfoStore,
   loadingStats,
   refreshingBalance,
+  savingOverdraftPreference,
+  updateOverdraftPreference,
   balanceAccount,
   refreshBalanceAndStats,
   redeemCode,
@@ -41,6 +43,7 @@ const overdraftStatus = computed(() => {
   if (!overdraft.value) return 'balance.overdraft.unavailable'
   if (!overdraft.value.accountActive) return 'balance.overdraft.accountInactive'
   if (overdraft.value.calculationError) return 'balance.overdraft.calculationError'
+  if (overdraft.value.enabled !== true) return 'balance.overdraft.userDisabled'
   if (overdraft.value.overdraftLimit <= 0 || !overdraft.value.categories.length)
     return 'balance.overdraft.disabled'
   return 'balance.overdraft.hint'
@@ -95,6 +98,7 @@ const trends = computed(
           <el-button
             :icon="Refresh"
             :loading="refreshingBalance"
+            :disabled="savingOverdraftPreference"
             :aria-label="i18ns.t('refresh')"
             :title="i18ns.t('refresh')"
             link
@@ -128,6 +132,25 @@ const trends = computed(
       aria-live="polite"
     >
       <h2>{{ i18ns.t('balance.overdraft.title') }}</h2>
+      <div class="balance-credit__control">
+        <span id="balance-overdraft-switch-label">{{ i18ns.t('balance.overdraft.useCredit') }}</span>
+        <el-switch
+          :model-value="overdraft?.enabled === true"
+          :loading="savingOverdraftPreference"
+          :disabled="
+            refreshingBalance ||
+            savingOverdraftPreference ||
+            !overdraft?.accountActive ||
+            overdraft.enabled === undefined
+          "
+          aria-labelledby="balance-overdraft-switch-label"
+          aria-describedby="balance-overdraft-switch-hint"
+          @change="updateOverdraftPreference"
+        />
+      </div>
+      <p id="balance-overdraft-switch-hint" class="balance-credit__hint">
+        {{ i18ns.t('balance.overdraft.switchHint') }}
+      </p>
       <dl class="balance-credit__metrics">
         <div v-for="metric in creditMetrics" :key="metric.key" :data-credit="metric.key">
           <dt>{{ i18ns.t(`balance.overdraft.${metric.key}`) }}</dt>

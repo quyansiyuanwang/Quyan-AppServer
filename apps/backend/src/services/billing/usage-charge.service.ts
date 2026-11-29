@@ -56,7 +56,7 @@ export class UsageChargeService {
     const policy = await this.overdraft.resolve(balanceAccount);
     const admitted =
       policy.categories.includes(input.category ?? "relay") &&
-      new Decimal(balanceAccount?.balance ?? 0).plus(policy.limit).gt(0);
+      new Decimal(balanceAccount?.balance ?? 0).plus(policy.effectiveLimit).gt(0);
     if (admitted && !balanceAccount) await this.overdraft.initialize(input.userId);
     return admitted;
   }

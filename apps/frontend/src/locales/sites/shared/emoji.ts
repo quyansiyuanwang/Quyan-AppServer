@@ -902,6 +902,14 @@ const emoji = {
   balance: {
     overdraft: {
       title: '💳 ➕ 💰',
+      useCredit: '💳 ➕ 🔘',
+      userDisabled: '🚫 💳 ➕',
+      switchHint: '🔒 🚫 ➡️ 👆 ✅ · ✅ ➡️ 💸 🧾 · 🚫 ≠ 🗑️ 🧾 · ▶️ 📨 ➡️ 💰 < 0 ❓',
+      enableTitle: '💳 ➕ ▶️',
+      enableConfirm: '⚠️ 💰 ≤ 0 ➡️ 💸 🧾 · 🧩 🔗 💳 · 🤖 ▶️ ➡️ 🧾 · 👥 ⏳ ➡️ 💳 ⬆️ ❓ · ✅ ❓',
+      confirmEnable: '✅ ⚠️ 💸 ➕ ▶️',
+      saved: '✅ 💳 🔘 💾',
+      saveFailed: '⚠️ 💾 ❌ · 🔄 🔎 🔁',
       limit: '💳 ⬆️',
       used: '📉 💳',
       remaining: '💰 💳 ⏳',

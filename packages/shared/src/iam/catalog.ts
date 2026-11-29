@@ -5284,6 +5284,7 @@ const iamBaseActionDefinitions: readonly IamActionDefinition[] = Object.freeze([
   },
   ...[
     { operation: 'GetAccount', accessLevel: 'Read' },
+    { operation: 'UpdateOverdraftPreference', accessLevel: 'Write' },
     { operation: 'GetUsage', accessLevel: 'Read' },
     { operation: 'GetTransferConfig', accessLevel: 'Read' },
     { operation: 'ListGiftCodes', accessLevel: 'List' },

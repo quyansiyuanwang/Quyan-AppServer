@@ -19,6 +19,7 @@ import { UserRepository } from "@/store/users/user.repository";
 import type { BalanceStore } from "@/store/billing/balance.store";
 import type { UserStore } from "@/store/users/user.store";
 import { BALANCE_ACCOUNT_STATUS, RECORD_STATUS } from "@/constant/status";
+import { updateOverdraftPreferenceBodySchema } from "@/api/schema/billing/balance.schema";
 
 export class BalanceService {
   private static instance: BalanceService;
@@ -66,7 +67,7 @@ export class BalanceService {
     const policy = await this.overdraft.resolve(account);
     const used = Decimal.max(0, account.balance.negated());
     const accountActive = !account.id || account.status === BALANCE_ACCOUNT_STATUS.ACTIVE;
-    const available = accountActive && !policy.calculationError && policy.categories.length > 0;
+    const available = accountActive && policy.enabled && !policy.calculationError && policy.categories.length > 0;
     return {
       id: account.id,
       userId: account.userId,
@@ -74,14 +75,27 @@ export class BalanceService {
       createTime: account.createTime,
       updateTime: account.updateTime,
       overdraft: {
+        enabled: policy.enabled,
         overdraftLimit: policy.limit.toNumber(),
         usedOverdraft: used.toNumber(),
-        remainingOverdraft: available ? Decimal.max(0, policy.limit.minus(used)).toNumber() : 0,
+        remainingOverdraft: available ? Decimal.max(0, policy.effectiveLimit.minus(used)).toNumber() : 0,
         categories: policy.categories,
         calculationError: policy.calculationError,
         accountActive,
       },
     };
+  }
+
+  async updateMyOverdraftPreference(userId: string, input: unknown, request?: TypedRequest) {
+    const principal = request && getIamPrincipal(request);
+    if (!principal || principal.subjectUserId !== userId || principal.principalUserId !== userId)
+      throw iamAccountDenied();
+    const body = updateOverdraftPreferenceBodySchema.safeParse(input);
+    if (!body.success)
+      throw new BadRequestError("Invalid overdraft preference", undefined, { messageKey: "errors.badRequest" });
+    const guard = await this.userMutationIam.prepare("quyan:balance:UpdateOverdraftPreference", userId, request);
+    await this.balanceRepository.updateOverdraftPreference(userId, body.data.enabled, guard);
+    return this.getMyBalance(userId);
   }
 
   private async legacyRead(request?: TypedRequest) {

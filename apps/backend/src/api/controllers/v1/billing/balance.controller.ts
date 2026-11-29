@@ -23,6 +23,7 @@ import { BalanceService } from "@/services/billing/balance.service";
 import type {
   BalanceAccountResponse,
   MyBalanceAccountResponse,
+  UpdateOverdraftPreferenceRequest,
   BalanceTransactionCategory,
   RechargeRequest,
   TransactionListResponse,
@@ -47,6 +48,7 @@ import {
   balanceUserIdParamsSchema,
   batchBalanceAccountsBodySchema,
   rechargeBodySchema,
+  updateOverdraftPreferenceBodySchema,
 } from "@/api/schema/billing/balance.schema";
 import {
   balanceGiftCodeListQuerySchema,
@@ -56,12 +58,14 @@ import {
 } from "@/api/schema/billing/balance-transfer.schema";
 import { validateBody, validateParams, validateQuery } from "@/middleware/validation";
 import { replayProtectionMiddleware } from "@/middleware/auth/replay-protection.middleware";
+import { ReplayProtected } from "@/util/replay-protected-decorator";
 import { TwoFactorChallengeProtected, twoFactorChallengeMiddleware } from "@/util/two-factor-challenge-decorator";
 import { isMonthlyPassCoverageDescription } from "@/util/monthly-pass-coverage.util";
 import { normalizeRelayDisplaySnapshotName } from "@/util/relay";
 import { BalanceTransferService } from "@/services/billing/balance-transfer.service";
 import { RelayChannelService } from "@/services/relay/relay-channel.service";
 import {
+  iamAuthorizationMiddleware,
   iamAuthenticatedAuthorizationMiddleware,
   iamCollectionAuthorizationMiddleware,
 } from "@/iam/middleware/iam-authorization.middleware";
@@ -319,6 +323,26 @@ export class BalanceController extends Controller {
   public async getMyBalance(@Request() request: TypedRequest): Promise<MyBalanceAccountResponse> {
     const userId = request.user!.userId;
     return this.balanceService.getMyBalance(userId);
+  }
+
+  /** Enable or disable use of the current user's assigned overdraft credit. Defaults to disabled. */
+  @Post("account/overdraft-preference")
+  @Security("jwt")
+  @ReplayProtected()
+  @Middlewares(
+    iamAuthorizationMiddleware({
+      action: "quyan:balance:UpdateOverdraftPreference",
+      resourceKind: "single-resource",
+      resource: iamAuthenticatedUserResourceResolver,
+    }),
+    replayProtectionMiddleware,
+    validateBody(updateOverdraftPreferenceBodySchema),
+  )
+  public async updateMyOverdraftPreference(
+    @Body() body: UpdateOverdraftPreferenceRequest,
+    @Request() request: TypedRequest,
+  ): Promise<MyBalanceAccountResponse> {
+    return this.balanceService.updateMyOverdraftPreference(request.user!.userId, body, request);
   }
 
   @Get("usage")

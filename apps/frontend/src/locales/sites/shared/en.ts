@@ -988,6 +988,14 @@ const en = {
   balance: {
     overdraft: {
       title: 'Overdraft credit',
+      useCredit: 'Use overdraft credit',
+      userDisabled: 'You have disabled overdraft. Assigned credit will not be used.',
+      switchHint: 'Off by default. Enabling permits eligible spending to use assigned credit and create debt. Disabling does not cancel existing debt or in-flight charges, or guarantee that admitted requests cannot settle to a negative balance.',
+      enableTitle: 'Enable overdraft',
+      enableConfirm: 'Enabling allows eligible spending to continue when your balance is insufficient, creating debt you must repay. All permitted categories share the limit. Admitted AI requests settle actual usage; concurrent or delayed settlement can exceed the displayed limit. Enable overdraft?',
+      confirmEnable: 'Accept the cost risk and enable',
+      saved: 'Overdraft preference saved',
+      saveFailed: 'Could not save the overdraft preference. Refresh to verify before retrying.',
       limit: 'Total overdraft limit',
       used: 'Overdraft used',
       remaining: 'Remaining overdraft credit',

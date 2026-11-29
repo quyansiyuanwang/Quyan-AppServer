@@ -93,6 +93,14 @@
     gap: 12px 24px;
     margin: 12px 0;
   }
+
+  .balance-credit__control {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
   .balance-credit__metrics dt,
   .balance-credit__hint {
     color: var(--el-text-color-regular);

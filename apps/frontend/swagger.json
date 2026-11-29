@@ -35036,6 +35036,44 @@
 				"parameters": []
 			}
 		},
+		"/v1/balance/account/overdraft-preference": {
+			"post": {
+				"operationId": "BalanceControllerUpdateMyOverdraftPreference",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/MyBalanceAccountResponse"
+								}
+							}
+						}
+					}
+				},
+				"description": "Enable or disable use of the current user's assigned overdraft credit. Defaults to disabled.",
+				"tags": [
+					"Balance"
+				],
+				"security": [
+					{
+						"jwt": []
+					}
+				],
+				"parameters": [],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/UpdateOverdraftPreferenceRequest"
+							}
+						}
+					}
+				},
+				"X-Replay-Protected": true
+			}
+		},
 		"/v1/balance/usage": {
 			"get": {
 				"operationId": "BalanceControllerGetUsage",
@@ -69624,6 +69662,10 @@
 			},
 			"BalanceOverdraftSummary": {
 				"properties": {
+					"enabled": {
+						"type": "boolean",
+						"description": "用户是否主动启用超额消费，缺省或未初始化时为 false。"
+					},
 					"overdraftLimit": {
 						"type": "number",
 						"format": "double",
@@ -69650,7 +69692,7 @@
 					},
 					"accountActive": {
 						"type": "boolean",
-						"description": "未初始化的账户仍可使用默认规则；被停用的已有账户不可消费。"
+						"description": "未初始化账户视为正常，但不自动开启超额消费。"
 					}
 				},
 				"required": [
@@ -69695,6 +69737,19 @@
 					"balance",
 					"createTime",
 					"updateTime"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"UpdateOverdraftPreferenceRequest": {
+				"properties": {
+					"enabled": {
+						"type": "boolean",
+						"description": "是否允许使用管理员授予的超额消费额度；不会修改授予额度或已有欠费。"
+					}
+				},
+				"required": [
+					"enabled"
 				],
 				"type": "object",
 				"additionalProperties": false

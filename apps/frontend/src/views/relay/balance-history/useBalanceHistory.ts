@@ -39,6 +39,7 @@ export function useBalanceHistory() {
   const loadingStats = ref(false)
   const loadingAllData = ref(false)
   const refreshingBalance = ref(false)
+  const savingOverdraftPreference = ref(false)
   const balanceAccount = shallowRef<MyBalanceAccountResponse | null>(null)
   const redeeming = ref(false)
   const showCharts = ref(false)
@@ -803,6 +804,7 @@ export function useBalanceHistory() {
   }
 
   const refreshBalanceAndStats = async () => {
+    if (savingOverdraftPreference.value || refreshingBalance.value) return
     refreshingBalance.value = true
     balanceAccount.value = null
     try {
@@ -814,6 +816,49 @@ export function useBalanceHistory() {
       showRequestErrorNotice(error, i18ns.t('relay.loadFailed'))
     } finally {
       refreshingBalance.value = false
+    }
+  }
+
+  const updateOverdraftPreference = async (enabled: boolean | string | number) => {
+    const current = balanceAccount.value?.overdraft
+    if (
+      typeof enabled !== 'boolean' ||
+      !current?.accountActive ||
+      current.enabled === undefined ||
+      current.enabled === enabled ||
+      savingOverdraftPreference.value ||
+      refreshingBalance.value
+    )
+      return
+
+    savingOverdraftPreference.value = true
+    try {
+      if (enabled) {
+        try {
+          await ElMessageBox.confirm(
+            i18ns.t('balance.overdraft.enableConfirm'),
+            i18ns.t('balance.overdraft.enableTitle'),
+            {
+              type: 'warning',
+              confirmButtonText: i18ns.t('balance.overdraft.confirmEnable'),
+              cancelButtonText: i18ns.t('cancel'),
+              closeOnClickModal: false,
+            },
+          )
+        } catch {
+          return
+        }
+      }
+      const result = await balanceTransactionService.updateMyOverdraftPreference(enabled)
+      if (!result.data?.overdraft || result.data.overdraft.enabled !== enabled)
+        throw new Error('Overdraft preference response is missing or inconsistent')
+      balanceAccount.value = result.data
+      userInfoStore.setUserInfo({ balance: result.data.balance })
+      ElMessage.success(i18ns.t('balance.overdraft.saved'))
+    } catch (error) {
+      showRequestErrorNotice(error, i18ns.t('balance.overdraft.saveFailed'))
+    } finally {
+      savingOverdraftPreference.value = false
     }
   }
 
@@ -839,6 +884,8 @@ export function useBalanceHistory() {
     loadingStats,
     loadingAllData,
     refreshingBalance,
+    savingOverdraftPreference,
+    updateOverdraftPreference,
     balanceAccount,
     redeeming,
     showCharts,
