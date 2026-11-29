@@ -12,7 +12,11 @@ import {
 } from "@quyan/shared";
 import type { IamEffect, NormalizedIamPolicyDocument } from "@quyan/shared";
 import { IamPolicyValidationError } from "./parser/policy-parser";
+import { IAM_POLICY_CACHE_POLICY, IamPolicyDerivationCache } from "./policy-derivation-cache";
 const knownPermissions = new Set<string>(ALL_PERMISSIONS);
+const legacyPolicies = new IamPolicyDerivationCache<NormalizedIamPolicyDocument | undefined>(
+  IAM_POLICY_CACHE_POLICY.legacy,
+);
 export function parseLegacyPermissions(input: unknown): Permission[] {
   if (typeof input === "string") {
     try {
@@ -54,6 +58,15 @@ export function legacyPermissionsToPolicy(
   effect: IamEffect = "Allow",
 ): NormalizedIamPolicyDocument | undefined {
   const permissions = parseLegacyPermissions(input);
+  return legacyPolicies.getOrCreate(JSON.stringify(["permission", accountOwnerId, effect, permissions]), () =>
+    deriveLegacyPolicy(permissions, accountOwnerId, effect),
+  );
+}
+function deriveLegacyPolicy(
+  permissions: Permission[],
+  accountOwnerId: string,
+  effect: IamEffect,
+): NormalizedIamPolicyDocument | undefined {
   if (!permissions.length) return undefined;
   const account = buildAcsResource({ service: "quyan", region: "*", accountId: accountOwnerId, path: "account" });
   // This is the permission-level compatibility shape. Runtime projection additionally preserves historical service guards.
@@ -87,7 +100,19 @@ export function legacyPermissionsToPrincipalPolicy(
   principalUserId: string,
   effect: IamEffect = "Allow",
 ): NormalizedIamPolicyDocument | undefined {
-  const document = legacyPermissionsToPolicy(input, accountOwnerId, effect);
+  const permissions = parseLegacyPermissions(input);
+  return legacyPolicies.getOrCreate(
+    JSON.stringify(["principal", accountOwnerId, principalUserId, effect, permissions]),
+    () => deriveLegacyPrincipalPolicy(permissions, accountOwnerId, principalUserId, effect),
+  );
+}
+function deriveLegacyPrincipalPolicy(
+  permissions: Permission[],
+  accountOwnerId: string,
+  principalUserId: string,
+  effect: IamEffect,
+): NormalizedIamPolicyDocument | undefined {
+  const document = legacyPermissionsToPolicy(permissions, accountOwnerId, effect);
   if (!document || effect === "Deny") return document;
   const authorOnly = new Set([
     actionForPermission(Permission.ARTICLE_UPDATE),
@@ -99,7 +124,7 @@ export function legacyPermissionsToPrincipalPolicy(
     "quyan:json_endpoint:DeleteEndpoint",
     "quyan:json_endpoint:UpdateEndpoint",
   ]);
-  const ownJsonAccess = !parseLegacyPermissions(input).includes(Permission.JSON_ENDPOINT_MANAGE);
+  const ownJsonAccess = !permissions.includes(Permission.JSON_ENDPOINT_MANAGE);
   const statements: NormalizedIamPolicyDocument["Statement"] = [];
   for (const statement of document.Statement) {
     const ojAccess = statement.Action.filter((action) =>
@@ -271,7 +296,7 @@ export function legacyPermissionsToPrincipalPolicy(
     const upstreamModels: string[] = statement.Action.filter((action) => action === "quyan:relay:ListUpstreamModels");
     if (upstreamModels.length) {
       // SUBMIT never conveys platform management; all legacy callers retain their own preview/submission access.
-      const platform = parseLegacyPermissions(input).some((permission) =>
+      const platform = permissions.some((permission) =>
         [Permission.RELAY_CHANNEL_REVIEW, Permission.RELAY_CHANNEL_UPDATE].includes(permission),
       );
       statements.push({
