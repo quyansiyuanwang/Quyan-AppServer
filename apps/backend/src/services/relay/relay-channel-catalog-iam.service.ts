@@ -239,10 +239,17 @@ export class RelayChannelCatalogIamService {
       const recheck = async () => {
         assertRequest();
         await assertIamAccountPrincipal(principal);
+        // Independent out-of-transaction proofs may run together. Keep every
+        // read/release boundary fresh, including credentials and live sessions.
+        const [currentPolicies, currentKeyRevision, currentOAuthRevision] = await Promise.all([
+          iam.loadPolicies(principal),
+          captureIamAccessKeyRevision(principal, keyId),
+          captureIamOAuthRevision(principal, oauth, scopes),
+        ]);
         if (
-          fingerprintIamPolicies(await iam.loadPolicies(principal)) !== fingerprint ||
-          (await captureIamAccessKeyRevision(principal, keyId)) !== keyRevision ||
-          (await captureIamOAuthRevision(principal, oauth, scopes)) !== oauthRevision
+          fingerprintIamPolicies(currentPolicies) !== fingerprint ||
+          currentKeyRevision !== keyRevision ||
+          currentOAuthRevision !== oauthRevision
         )
           throw iamAccountDenied();
         await admitTarget();

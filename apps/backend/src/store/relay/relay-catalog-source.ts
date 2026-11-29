@@ -1,11 +1,16 @@
 import type { Prisma } from "@prisma/client";
 import { RELAY_CAPABILITY_RESOLUTION_LIMITS } from "@/constant/relay-capability";
-export const metadataSelect = { id: true, status: true, providerServiceEnabled: true, updateTime: true } as const;
+export const metadataSelect = {
+  id: true,
+  status: true,
+  providerServiceEnabled: true,
+  updateTime: true,
+  channelType: true,
+} as const;
 /** Consumer projection only: never URLs, credentials, provider identities, or complete configuration. */
 export const relayCatalogSourceSelect = {
   ...metadataSelect,
   name: true,
-  channelType: true,
   routingStrategy: true,
   allowedFormats: true,
   allowedModels: true,

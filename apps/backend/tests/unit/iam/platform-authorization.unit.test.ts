@@ -35,7 +35,7 @@ beforeEach(() => {
     policies = mockDeep<RamPolicyStore>(),
     auth = mockDeep<RamAuthorizationStore>(),
     groups = mockDeep<GroupStore>();
-  roles.listRoleBindingsForUser.mockResolvedValue([]);
+  roles.listRoleIdsForUser.mockResolvedValue([]);
   policies.listPoliciesForTarget.mockResolvedValue([]);
   policies.listPoliciesForTargets.mockResolvedValue([]);
   auth.listForPrincipals.mockResolvedValue([]);

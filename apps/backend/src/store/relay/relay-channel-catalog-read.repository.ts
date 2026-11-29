@@ -64,6 +64,7 @@ export class RelayChannelCatalogReadRepository {
       // the existing effective-member projection still owns override/enabled semantics.
       const scanRoots = async (authorize: boolean, admittedIds: readonly string[] = []) => {
         const admittedSet = new Set(admittedIds);
+        const poolTypes = ["pooled", "automatic-proxy-pool"];
         const rows: Prisma.RelayChannelGetPayload<{ select: typeof metadataSelect }>[] = [],
           admitted: string[] = [],
           topology: Array<{ id: string; memberIds: string[] }> = [];
@@ -84,12 +85,14 @@ export class RelayChannelCatalogReadRepository {
             const outcomes = authorize
               ? await checkedDecide(batch.map((row) => relayChannelSelectionArn(principal.accountOwnerId, row.id)))
               : batch.map((row) => (admittedSet.has(row.id) ? "Allow" : "ImplicitDeny"));
-            const allowed = batch.filter((_, index) => outcomes[index] === "Allow").map((row) => row.id);
+            const allowedRows = batch.filter((_, index) => outcomes[index] === "Allow");
+            const allowed = allowedRows.map((row) => row.id);
             rows.push(...batch);
             admitted.push(...allowed);
-            if (!allowed.length) continue;
+            const poolIds = allowedRows.filter((row) => poolTypes.includes(row.channelType)).map((row) => row.id);
+            if (!poolIds.length) continue;
             const pools = await tx.relayChannel.findMany({
-              where: { id: { in: allowed }, channelType: { in: ["pooled", "automatic-proxy-pool"] } },
+              where: { id: { in: poolIds }, channelType: { in: poolTypes } },
               select: {
                 id: true,
                 poolMembers: {
@@ -211,6 +214,7 @@ export class RelayChannelCatalogReadRepository {
                   status: row.status,
                   providerServiceEnabled: row.providerServiceEnabled,
                   updateTime: row.updateTime,
+                  channelType: row.channelType,
                 }),
             )
           )

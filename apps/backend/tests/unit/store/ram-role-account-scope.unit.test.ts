@@ -24,9 +24,9 @@ beforeEach(() => {
   db.ramGroupRoleBinding.findMany.mockResolvedValue([]);
   db.ramPolicyAttachment.findMany.mockResolvedValue([]);
 });
-describe("role grant account scope", () => {
+describe.each(["listRoleBindingsForUser", "listRoleIdsForUser"] as const)("role grant account scope: %s", (method) => {
   it("scopes bindings, roles, attachments and policies to the persisted user account", async () => {
-    await repository.listRoleBindingsForUser("actor", "group");
+    await repository[method]("actor", "group");
     expect(db.user.findFirst.mock.calls[0]![0].where).toEqual({ id: "actor", status: 1 });
     expect(db.ramUserRoleBinding.findMany.mock.calls[0]![0].where).toEqual({
       userId: "actor",
@@ -40,17 +40,19 @@ describe("role grant account scope", () => {
       status: 1,
       role: { accountOwnerId: "owner", status: 1 },
     });
-    expect(db.ramPolicyAttachment.findMany.mock.calls[0]![0].where).toEqual({
-      accountOwnerId: "owner",
-      targetType: "role",
-      targetId: { in: ["role"] },
-      status: 1,
-      policy: { accountOwnerId: "owner", status: 1 },
-    });
+    if (method === "listRoleBindingsForUser")
+      expect(db.ramPolicyAttachment.findMany.mock.calls[0]![0].where).toEqual({
+        accountOwnerId: "owner",
+        targetType: "role",
+        targetId: { in: ["role"] },
+        status: 1,
+        policy: { accountOwnerId: "owner", status: 1 },
+      });
+    else expect(db.ramPolicyAttachment.findMany).not.toHaveBeenCalled();
   });
   it("uses the user's own ID for a root account", async () => {
     db.user.findFirst.mockResolvedValue({ id: "owner", accountOwnerId: null, groupId: null });
-    await repository.listRoleBindingsForUser("owner");
+    await repository[method]("owner");
     expect(db.ramUserRoleBinding.findMany.mock.calls[0]![0].where.accountOwnerId).toBe("owner");
   });
   it.each([
@@ -74,17 +76,17 @@ describe("role grant account scope", () => {
     },
   ])("never uses a supplied, disabled or foreign group as the user's group", async (user) => {
     db.user.findFirst.mockResolvedValue(user);
-    await repository.listRoleBindingsForUser("actor", "group");
+    await repository[method]("actor", "group");
     expect(db.ramGroupRoleBinding.findMany).not.toHaveBeenCalled();
   });
   it("returns no grants for an absent or inactive user without querying bindings", async () => {
     db.user.findFirst.mockResolvedValue(null);
-    expect(await repository.listRoleBindingsForUser("actor", "group")).toEqual([]);
+    expect(await repository[method]("actor", "group")).toEqual([]);
     expect(db.ramUserRoleBinding.findMany).not.toHaveBeenCalled();
     expect(db.ramGroupRoleBinding.findMany).not.toHaveBeenCalled();
   });
   it("supports the internal account-owned group delegation projection without a fictitious user", async () => {
-    await repository.listRoleBindingsForUser("", "group");
+    await repository[method]("", "group");
     expect(db.user.findFirst).not.toHaveBeenCalled();
     expect(db.ramUserRoleBinding.findMany).not.toHaveBeenCalled();
     expect(db.group.findFirst.mock.calls[0]![0].where).toEqual({
@@ -97,8 +99,68 @@ describe("role grant account scope", () => {
   });
   it("fails closed for unavailable account-owned group projections and query failures", async () => {
     db.group.findFirst.mockResolvedValue(null);
-    expect(await repository.listRoleBindingsForUser("", "group")).toEqual([]);
+    expect(await repository[method]("", "group")).toEqual([]);
     db.user.findFirst.mockRejectedValue(new Error("fixture unavailable"));
-    await expect(repository.listRoleBindingsForUser("actor", "group")).rejects.toThrow("fixture unavailable");
+    await expect(repository[method]("actor", "group")).rejects.toThrow("fixture unavailable");
+  });
+});
+
+describe("role ID membership reads", () => {
+  it("deduplicates direct and group roles in source order without hydrating permissions or role metadata", async () => {
+    db.ramUserRoleBinding.findMany.mockResolvedValue([{ roleId: "direct" }, { roleId: "shared" }]);
+    db.ramGroupRoleBinding.findMany.mockResolvedValue([{ roleId: "shared" }, { roleId: "group-role" }]);
+    expect(await repository.listRoleIdsForUser("actor", "group")).toEqual(["direct", "shared", "group-role"]);
+    for (const query of [db.ramUserRoleBinding.findMany, db.ramGroupRoleBinding.findMany]) {
+      expect(query.mock.calls[0]![0].select).toEqual({ roleId: true });
+      expect(query.mock.calls[0]![0]).not.toHaveProperty("include");
+    }
+    expect(db.ramPolicyAttachment.findMany).not.toHaveBeenCalled();
+  });
+
+  it.each(["ramUserRoleBinding", "ramGroupRoleBinding"] as const)(
+    "fails closed when %s cannot be read",
+    async (name) => {
+      db[name].findMany.mockRejectedValueOnce(new Error("fixture unavailable"));
+      await expect(repository.listRoleIdsForUser("actor", "group")).rejects.toThrow("fixture unavailable");
+      expect(db.ramPolicyAttachment.findMany).not.toHaveBeenCalled();
+    },
+  );
+
+  it("reads current membership on every call", async () => {
+    expect(await repository.listRoleIdsForUser("actor", "group")).toEqual(["role"]);
+    db.ramUserRoleBinding.findMany.mockResolvedValue([]);
+    expect(await repository.listRoleIdsForUser("actor", "group")).toEqual([]);
+    expect(db.user.findFirst).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("rich role binding compatibility", () => {
+  it("retains role names and legacy permissions", async () => {
+    db.ramPolicyAttachment.findMany.mockResolvedValue([
+      { targetId: "role", policy: { permissions: ["fixture:read", "fixture:read", 1] } },
+    ]);
+    expect(await repository.listRoleBindingsForUser("actor", "group")).toEqual([
+      {
+        id: "binding",
+        roleId: "role",
+        roleName: "Role",
+        permissions: ["fixture:read"],
+        source: "user",
+        principalId: "actor",
+      },
+    ]);
+  });
+
+  it("retains explicit global-group projection and refuses namespace overrides for a real user", async () => {
+    db.group.findFirst.mockResolvedValue({ id: "group", accountOwnerId: null });
+    db.ramGroupRoleBinding.findMany.mockResolvedValue([
+      { id: "group-binding", roleId: "role", groupId: "group", role: { name: "Role" } },
+    ]);
+    expect(await repository.listRoleBindingsForUser("", "group", { groupAccountOwnerId: "owner" })).toHaveLength(1);
+    expect(db.ramGroupRoleBinding.findMany.mock.calls[0]![0].where.accountOwnerId).toBe("owner");
+    db.ramGroupRoleBinding.findMany.mockClear();
+    expect(await repository.listRoleBindingsForUser("actor", "group", { groupAccountOwnerId: "foreign" })).toEqual([]);
+    expect(db.user.findFirst).not.toHaveBeenCalled();
+    expect(db.ramGroupRoleBinding.findMany).not.toHaveBeenCalled();
   });
 });

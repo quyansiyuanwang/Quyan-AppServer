@@ -48,6 +48,8 @@ export interface RamRoleStore {
   unbindRoleFromUser(roleId: string, userId: string): Promise<void>;
   bindRoleToGroup(accountOwnerId: string, roleId: string, groupId: string): Promise<void>;
   unbindRoleFromGroup(roleId: string, groupId: string): Promise<void>;
+  /** Persisted user/group membership only; does not hydrate legacy role permissions. */
+  listRoleIdsForUser(userId: string, groupId?: string | null): Promise<string[]>;
   /** Explicit target namespace is available only for internal group projections with an empty user ID. */
   listRoleBindingsForUser(
     userId: string,

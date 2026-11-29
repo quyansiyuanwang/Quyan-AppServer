@@ -7,7 +7,11 @@ import type { IamPrincipal } from "@quyan/shared";
 import { mockDeep } from "vitest-mock-extended";
 import type { UserStore } from "../../../src/store/users/user.store";
 import type { RamRoleStore } from "../../../src/store/users/ram-role.store";
-import type { RamPolicyStore } from "../../../src/store/users/ram-policy.store";
+import type {
+  PolicyBindingInfo,
+  PolicyBindingInfoWithTarget,
+  RamPolicyStore,
+} from "../../../src/store/users/ram-policy.store";
 vi.mock("../../../src/store/content/article-management.repository", () => ({
   ArticleManagementRepository: { getInstance: () => ({ findAvailableTargets: vi.fn().mockResolvedValue([]) }) },
 }));
@@ -38,6 +42,13 @@ const authorizations = mockDeep<RamAuthorizationStore>(),
 const groups = mockDeep<GroupStore>();
 const service = new IamAuthorizationService(users, roles, policies, authorizations, resourceGroups, groups);
 const role = { id: "role", name: "reader", accountOwnerId: "owner", status: 1 } as never;
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
+}
 function binding(policyId: string, effect: "Allow" | "Deny", action = "quyan:ram:CreateUser") {
   const parsed = parseIamPolicy({
     Version: "1",
@@ -134,6 +145,7 @@ describe("IAM identity policy loading", () => {
       group: { id: "group", username: "users", status: 1, permissions: [] },
     } as never);
     roles.listRoleBindingsForUser.mockResolvedValue([]);
+    roles.listRoleIdsForUser.mockResolvedValue([]);
     roles.findRoleById.mockResolvedValue(role);
     policies.listPoliciesForTarget.mockResolvedValue([]);
     policies.listPoliciesForTargets.mockResolvedValue([]);
@@ -172,6 +184,7 @@ describe("IAM identity policy loading", () => {
       expect(policies.listPoliciesForTarget).not.toHaveBeenCalled();
       expect(policies.listPoliciesForTargets).not.toHaveBeenCalled();
       expect(roles.listRoleBindingsForUser).not.toHaveBeenCalled();
+      expect(roles.listRoleIdsForUser).not.toHaveBeenCalled();
     },
   );
   it("propagates an unavailable account identity lookup without using subject grants", async () => {
@@ -300,7 +313,7 @@ describe("IAM identity policy loading", () => {
     ).toBe("ExplicitDeny");
   });
   it("merges direct/group/role policies and keeps Deny globally dominant", async () => {
-    roles.listRoleBindingsForUser.mockResolvedValue([{ roleId: "role", permissions: [] } as never]);
+    roles.listRoleIdsForUser.mockResolvedValue(["role"]);
     policies.listPoliciesForTarget.mockImplementation(async (type) =>
       type === "user" ? [binding("user", "Allow")] : [binding("group", "Deny")],
     );
@@ -312,6 +325,77 @@ describe("IAM identity policy loading", () => {
     });
     expect(result.decision).toBe("ExplicitDeny");
     expect(result.matchedStatements).toHaveLength(3);
+    expect(roles.listRoleIdsForUser).toHaveBeenCalledWith("child", "group");
+    expect(roles.listRoleBindingsForUser).not.toHaveBeenCalled();
+  });
+  it("validates roles serially in source order before reading attachments", async () => {
+    roles.listRoleIdsForUser.mockResolvedValue(["first", "second", "first"]);
+    const first = deferred<void>(),
+      second = deferred<void>();
+    roles.findRoleById.mockImplementation(async (id) => {
+      await (id === "first" ? first.promise : second.promise);
+      return role;
+    });
+    const pending = service.loadPolicies(principal);
+    try {
+      await vi.waitFor(() => expect(roles.findRoleById).toHaveBeenCalledTimes(1));
+      expect(roles.findRoleById.mock.calls).toEqual([["first"]]);
+      first.resolve();
+      await vi.waitFor(() => expect(roles.findRoleById).toHaveBeenCalledTimes(2));
+      expect(roles.findRoleById.mock.calls).toEqual([["first"], ["second"]]);
+      expect(policies.listPoliciesForTarget).not.toHaveBeenCalled();
+      expect(policies.listPoliciesForTargets).not.toHaveBeenCalled();
+    } finally {
+      first.resolve();
+      second.resolve();
+    }
+    await pending;
+    expect(policies.listPoliciesForTargets).toHaveBeenCalledWith("role", ["first", "second"], "owner");
+  });
+  it("loads attachments concurrently and retains user/group/role merge order despite completion order", async () => {
+    const user = deferred<PolicyBindingInfo[]>(),
+      group = deferred<PolicyBindingInfo[]>(),
+      rolePolicies = deferred<PolicyBindingInfoWithTarget[]>();
+    policies.listPoliciesForTarget.mockImplementation((type) => (type === "user" ? user.promise : group.promise));
+    policies.listPoliciesForTargets.mockReturnValue(rolePolicies.promise);
+    const pending = service.loadPolicies(principal);
+    try {
+      await vi.waitFor(() => {
+        expect(policies.listPoliciesForTarget).toHaveBeenCalledTimes(2);
+        expect(policies.listPoliciesForTargets).toHaveBeenCalledTimes(1);
+      });
+    } finally {
+      rolePolicies.resolve([{ ...binding("role-policy", "Allow"), targetId: "role" }]);
+      group.resolve([binding("group-policy", "Deny")]);
+      user.resolve([binding("user-policy", "Allow")]);
+    }
+    expect((await pending).map((policy) => policy.policyId)).toEqual([
+      "system:self-service:child",
+      "user-policy",
+      "group-policy",
+      "role-policy",
+    ]);
+  });
+  it.each([null, { status: 0, accountOwnerId: "owner" }, { status: 1, accountOwnerId: "foreign" }])(
+    "rejects an invalid role without reading attachments: %j",
+    async (invalidRole) => {
+      roles.listRoleIdsForUser.mockResolvedValue(["role", "unreached"]);
+      roles.findRoleById.mockResolvedValueOnce(invalidRole as never);
+      await expect(service.loadPolicies(principal)).rejects.toMatchObject({ statusCode: 403 });
+      expect(roles.findRoleById.mock.calls).toEqual([["role"]]);
+      expect(policies.listPoliciesForTarget).not.toHaveBeenCalled();
+      expect(policies.listPoliciesForTargets).not.toHaveBeenCalled();
+    },
+  );
+  it.each(["user", "group", "role"])("fails closed when the %s attachment query fails", async (source) => {
+    const unavailable = new Error("fixture attachments unavailable");
+    policies.listPoliciesForTarget.mockImplementation(async (type) => {
+      if (type === source) throw unavailable;
+      return [binding(type, "Allow")];
+    });
+    if (source === "role") policies.listPoliciesForTargets.mockRejectedValueOnce(unavailable);
+    await expect(service.loadPolicies(principal)).rejects.toThrow(unavailable);
+    expect(authorizations.listForPrincipals).not.toHaveBeenCalled();
   });
   it("turns legacy permission removals into Deny even on explicit entity resources", async () => {
     users.findByIdWithGroup.mockResolvedValue({
@@ -402,7 +486,7 @@ describe("IAM identity policy loading", () => {
       revokedAt: null,
       role,
     } as never);
-    roles.listRoleBindingsForUser.mockResolvedValue([{ roleId: "unrelated" } as never]);
+    roles.listRoleIdsForUser.mockResolvedValue(["unrelated"]);
     policies.listPoliciesForTarget.mockResolvedValue([binding("caller", "Allow", "quyan:ram:DeleteUser")]);
     policies.listPoliciesForTargets.mockResolvedValue([
       { ...binding("assumed", "Allow", "quyan:ram:CreateUser"), targetId: "role" },
@@ -419,6 +503,7 @@ describe("IAM identity policy loading", () => {
     const rolePolicies = await service.loadPolicies(assumed);
     expect(rolePolicies.map((policy) => policy.policyId)).toEqual(["system:self-service:child", "assumed"]);
     expect(roles.listRoleBindingsForUser).not.toHaveBeenCalled();
+    expect(roles.listRoleIdsForUser).not.toHaveBeenCalled();
     expect(policies.listPoliciesForTarget).not.toHaveBeenCalled();
     expect(policies.listPoliciesForTargets).toHaveBeenCalledWith("role", ["role"], "owner");
     expect(authorizations.listForPrincipals).toHaveBeenCalledWith("owner", [

@@ -86,10 +86,10 @@ export class IamAuthorizationService {
       addLegacy("legacy:group:" + user.group.id, user.group.permissions);
     if (!assumedSession) addLegacy("legacy:user:adds:" + user.id, user.permissionAdds);
     if (!assumedSession) addLegacy("legacy:user:removes:" + user.id, user.permissionRemoves, "Deny");
-    const bindings = assumedSession
+    const boundRoleIds = assumedSession
       ? []
-      : await this.roles.listRoleBindingsForUser(user.id, user.group?.status === 1 ? user.groupId : null);
-    const roleIds = new Set(bindings.map((binding) => binding.roleId));
+      : await this.roles.listRoleIdsForUser(user.id, user.group?.status === 1 ? user.groupId : null);
+    const roleIds = new Set(boundRoleIds);
     if (principal.roleSessionId) {
       const session = await this.roles.findActiveRoleSession(principal.roleSessionId);
       if (
@@ -110,13 +110,14 @@ export class IamAuthorizationService {
       const role = await this.roles.findRoleById(roleId);
       if (!role || role.status !== 1 || role.accountOwnerId !== principal.accountOwnerId) throw deny();
     }
-    const attached = [
-      ...(!assumedSession ? await this.policies.listPoliciesForTarget("user", user.id, principal.accountOwnerId) : []),
-      ...(!assumedSession && user.group?.status === 1 && user.groupId
-        ? await this.policies.listPoliciesForTarget("group", user.groupId, principal.accountOwnerId)
-        : []),
-      ...(await this.policies.listPoliciesForTargets("role", [...roleIds], principal.accountOwnerId)),
-    ];
+    const [userPolicies, groupPolicies, rolePolicies] = await Promise.all([
+      !assumedSession ? this.policies.listPoliciesForTarget("user", user.id, principal.accountOwnerId) : [],
+      !assumedSession && user.group?.status === 1 && user.groupId
+        ? this.policies.listPoliciesForTarget("group", user.groupId, principal.accountOwnerId)
+        : [],
+      this.policies.listPoliciesForTargets("role", [...roleIds], principal.accountOwnerId),
+    ]);
+    const attached = [...userPolicies, ...groupPolicies, ...rolePolicies];
     const targets: IamAuthorizationTarget[] = assumedSession ? [] : [{ principalType: "user", principalId: user.id }];
     if (!assumedSession && user.group?.status === 1 && user.groupId)
       targets.push({ principalType: "group", principalId: user.groupId });
