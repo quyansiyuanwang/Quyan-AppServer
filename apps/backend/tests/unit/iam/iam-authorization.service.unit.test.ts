@@ -598,6 +598,44 @@ describe("IAM identity policy loading", () => {
     expect(results.map((item) => item.decision)).toEqual(["Allow", "ImplicitDeny"]);
     await expect(service.authorizeMany({ principal, action: "quyan:ram:CreateUser", resources: [] })).rejects.toThrow();
   });
+  it("preserves batch ordering around unavailable contexts and revalidates changed documents", async () => {
+    const contexts = vi.fn().mockResolvedValue([undefined, {}, undefined, {}]);
+    const batch = new IamAuthorizationService(users, roles, policies, authorizations, resourceGroups, groups, {
+      contexts,
+    } as never);
+    const document = parseIamPolicy({
+      Version: "1",
+      Statement: [
+        { Effect: "Allow", Action: "quyan:ram:ReadUser", Resource: "*" },
+        { Effect: "Deny", Action: "quyan:ram:ReadUser", Resource: "acs:quyan:*:owner:user/blocked" },
+      ],
+    }).document;
+    const input = {
+      principal,
+      action: "quyan:ram:ReadUser",
+      resources: ["missing", "allowed", "also-missing", "blocked"].map((id) => "acs:quyan:*:owner:user/" + id),
+      policies: [{ policyId: "fixture-batch", document }],
+    };
+    expect((await batch.evaluateLoadedPolicies(input)).map((result) => result.decision)).toEqual([
+      "ImplicitDeny",
+      "Allow",
+      "ImplicitDeny",
+      "ExplicitDeny",
+    ]);
+    contexts.mockResolvedValue([{}, undefined, {}, undefined]);
+    expect((await batch.evaluateLoadedPolicies(input)).map((result) => result.decision)).toEqual([
+      "Allow",
+      "ImplicitDeny",
+      "Allow",
+      "ImplicitDeny",
+    ]);
+    document.Statement[0]!.Action = ["fixture:unknown"];
+    await expect(batch.evaluateLoadedPolicies(input)).rejects.toThrow();
+    contexts.mockResolvedValue(input.resources.map(() => undefined));
+    expect((await batch.evaluateLoadedPolicies(input)).map((result) => result.reason)).toEqual(
+      input.resources.map(() => "invalid-request"),
+    );
+  });
   it("loads policies once for a page and filters both explicit and implicit denial without changing row order", async () => {
     policies.listPoliciesForTarget.mockResolvedValue([
       binding("allow", "Allow", "quyan:ram:CreateUser"),

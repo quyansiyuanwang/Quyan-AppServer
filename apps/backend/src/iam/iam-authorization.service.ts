@@ -30,7 +30,7 @@ import { parseLegacyPermissions, legacyPermissionsToPolicy, legacyPermissionsToP
 import { IAM_BACKFILL_CREATOR, isGeneratedLegacyPolicyDocument } from "./migration/legacy-policy-provenance";
 import { parseIamPolicy } from "./parser/policy-parser";
 import { IamResourceConditionService } from "./condition/resource-condition.service";
-import { evaluatePolicies } from "./evaluator/policy-evaluator";
+import { evaluatePolicyRequests } from "./evaluator/policy-evaluator";
 import type { IamPolicyInput } from "./evaluator/policy-evaluator";
 
 const deny = () =>
@@ -430,10 +430,17 @@ export class IamAuthorizationService {
       throw deny();
     await this.assertPlatformCeiling(input.principal, input.action, input.resources);
     const contexts = await this.resourceConditions.contexts(input);
-    return input.resources.map((resource, index) =>
+    // Validate each document once within this synchronous batch, never across live calls.
+    // Unavailable resources must remain denied without evaluating their policies.
+    const requests = input.resources.flatMap((resource, index) =>
+      contexts[index] === undefined ? [] : [{ action: input.action, resource, context: contexts[index] }],
+    );
+    const results = evaluatePolicyRequests(input.policies, requests);
+    let next = 0;
+    return input.resources.map((_, index) =>
       contexts[index] === undefined
         ? { decision: "ImplicitDeny", reason: "invalid-request", matchedStatements: [] }
-        : evaluatePolicies(input.policies, { action: input.action, resource, context: contexts[index] }),
+        : results[next++]!,
     );
   }
   /** Apply to an already account-scoped database page. Do not expose an unfiltered total as an authorized total. */
