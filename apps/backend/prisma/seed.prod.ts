@@ -1,3 +1,4 @@
+import { SYSTEM_OAUTH_CLIENTS } from "../src/constant/system-oauth-clients";
 import { PrismaClient } from "@prisma/client";
 import { randomBytes } from "crypto";
 import fs from "fs";
@@ -80,39 +81,24 @@ async function main() {
   }
 
   await prisma.oAuthClient.upsert({
-    where: { clientId: "quyan-cli" },
+    where: { clientId: SYSTEM_OAUTH_CLIENTS.CLI.clientId },
     update: {
+      clientType: "public",
+      grantTypes: [...SYSTEM_OAUTH_CLIENTS.CLI.grantTypes],
+      redirectUris: [...SYSTEM_OAUTH_CLIENTS.CLI.redirectUris],
       reviewStatus: "approved",
       isSystemClient: true,
-      scopes: JSON.stringify([
-        "profile",
-        "relay:token:read",
-        "relay:token:create",
-        "relay:token:update",
-        "relay:token:delete",
-        "relay:channel:read",
-        "relay:usage:read",
-        "balance:read",
-      ]),
+      scopes: [...SYSTEM_OAUTH_CLIENTS.CLI.scopes],
     },
     create: {
-      clientId: "quyan-cli",
-      name: "Quyan CLI",
-      description: "Official Quyan command-line interface",
+      clientId: SYSTEM_OAUTH_CLIENTS.CLI.clientId,
+      name: SYSTEM_OAUTH_CLIENTS.CLI.name,
+      description: SYSTEM_OAUTH_CLIENTS.CLI.description,
       clientType: "public",
       clientSecretHash: null,
-      grantTypes: JSON.stringify(["authorization_code", "refresh_token"]),
-      redirectUris: JSON.stringify(["http://127.0.0.1:40016/callback"]),
-      scopes: JSON.stringify([
-        "profile",
-        "relay:token:read",
-        "relay:token:create",
-        "relay:token:update",
-        "relay:token:delete",
-        "relay:channel:read",
-        "relay:usage:read",
-        "balance:read",
-      ]),
+      grantTypes: [...SYSTEM_OAUTH_CLIENTS.CLI.grantTypes],
+      redirectUris: [...SYSTEM_OAUTH_CLIENTS.CLI.redirectUris],
+      scopes: [...SYSTEM_OAUTH_CLIENTS.CLI.scopes],
       isPkceRequired: true,
       accessTokenLifetime: 3600,
       refreshTokenLifetime: 604800,

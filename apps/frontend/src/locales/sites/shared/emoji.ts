@@ -3,6 +3,37 @@ import type en from './en'
 import type { DeepStringify } from '@/types/common'
 
 const emoji = {
+  deviceLogin: {
+    title: '🖥️ 🔐',
+    safety: '⚠️ 🫵 🖥️ ✅',
+    code: '🔢',
+    continue: '➡️',
+    matchCode: '🔢 🟰 🖥️ 🔢 ✅',
+    scopes: '🛂',
+    approve: '✅ 🖥️',
+    deny: '❌',
+    approved: '✅ 🔓',
+    denied: '❌ 🔒',
+    returnToCli: '↩️ 💻',
+    expiresAt: '⌛',
+    expired: '⌛ ❌',
+    failed: '❌ 🔄 🔢',
+    changeCode: '🔄 🔢',
+    devices: '🖥️ 🔓',
+    sessionsDescription: '🖥️ 🔐 ≠ 🛡️ 📱 · 180 ☀️ ⌛ · ❌ ➡️ 🔒',
+    refresh: '🔄',
+    empty: '🖥️ ∅',
+    device: '🖥️',
+    client: '📦',
+    lastUsed: '🕒',
+    grantedAt: '✅ 🕒',
+    status: '🚦',
+    revoked: '🚫',
+    active: '🟢',
+    revoke: '🚫',
+    revokeConfirm: '🚫 {device} ❓ ➡️ 🔒',
+  },
+
   alipay: {
     title: '💳 ➕ 💰',
     management: '💳 🧾 ↩️ 💰',

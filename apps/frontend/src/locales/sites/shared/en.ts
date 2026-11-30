@@ -1,5 +1,37 @@
 // Locale bundle: shared/en.
 const en = {
+  deviceLogin: {
+    title: 'Sign in on your device',
+    safety: 'Only approve a sign-in you started on your own device.',
+    code: 'One-time code',
+    continue: 'Continue',
+    matchCode: 'Check that this code matches the code on your device before approving.',
+    scopes: 'Requested permissions',
+    approve: 'Approve device',
+    deny: 'Deny',
+    approved: 'Device authorized',
+    denied: 'Authorization denied',
+    returnToCli: 'Return to your terminal. You can close this page.',
+    expiresAt: 'Expires',
+    expired: 'Expired',
+    failed: 'The request failed. Check the code or start sign-in again.',
+    changeCode: 'Use another code',
+    devices: 'Signed-in devices',
+    sessionsDescription:
+      'Manage CLI device sessions separately from 2FA trusted devices. Sessions expire after 180 days without renewal. Revoking a device immediately ends its access.',
+    refresh: 'Refresh',
+    empty: 'No device sessions',
+    device: 'Device',
+    client: 'Application',
+    lastUsed: 'Last active',
+    grantedAt: 'Authorized',
+    status: 'Status',
+    revoked: 'Revoked',
+    active: 'Active',
+    revoke: 'Revoke',
+    revokeConfirm: 'Revoke {device}? This immediately signs the device out.',
+  },
+
   alipay: {
     title: 'Alipay recharge',
     management: 'Alipay orders and refunds',

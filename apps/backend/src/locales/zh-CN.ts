@@ -197,6 +197,8 @@ const zhCN = {
     loginRequired: "未授权访问，请先登录",
   },
   oauth: {
+    deviceAuthorizationInvalid: "设备验证码无效、已过期或已使用，请重新发起登录。",
+    deviceSessionNotFound: "设备会话不存在",
     unknownScope: "未知的 OAuth scope: {{scopes}}",
     ungrantableScope: "不能授予当前用户未拥有的 OAuth scope: {{scopes}}",
     clientNotFound: "{{client}} 客户端不存在",

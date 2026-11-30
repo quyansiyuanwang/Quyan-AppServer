@@ -80,6 +80,12 @@ export const routes = [
         component: lazyFeatureView('auth', 'OAuthAuthorizeView.vue'),
       },
       {
+        path: '/oauth/device',
+        name: 'oauthDevice',
+        meta: { isAuthEntry: true },
+        component: lazyFeatureView('auth', 'OAuthDeviceView.vue'),
+      },
+      {
         path: '/auth/external/:provider/callback',
         name: 'externalAuthCallback',
         meta: {

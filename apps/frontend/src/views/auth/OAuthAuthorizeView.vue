@@ -211,7 +211,7 @@ import {
   type OAuthAuthorizeQuery,
   type OAuthAuthorizationPreview,
 } from '@/service/oauthAuthorizationService'
-import { getPermissionLabel, getPermissionTooltip } from '@/constant/permission-meta'
+import { localizeOAuthScope as localizeScope } from '@/utils/oauth-scope-label'
 import { ALL_PERMISSIONS } from '@/constant/permission'
 import { getPermissionCategoryTranslationKey } from '@/views/management/permission-tree'
 
@@ -316,19 +316,6 @@ onMounted(async () => {
 
 const getClientInitial = (name: string) => {
   return name.trim().charAt(0).toUpperCase() || 'A'
-}
-
-const localizeScope = (
-  detail: OAuthAuthorizationPreview['scopeDetails'][number],
-  description = false,
-) => {
-  if (ALL_PERMISSIONS.includes(detail.scope as (typeof ALL_PERMISSIONS)[number])) {
-    if (i18ns.locale === 'emoji') return `🛂 ${detail.scope}`
-    return description
-      ? getPermissionTooltip(detail.scope, i18ns.locale)
-      : getPermissionLabel(detail.scope, i18ns.locale)
-  }
-  return i18ns.t((description ? detail.descriptionKey : detail.labelKey) as never)
 }
 
 const localizeCategory = (detail?: OAuthAuthorizationPreview['scopeDetails'][number]) => {

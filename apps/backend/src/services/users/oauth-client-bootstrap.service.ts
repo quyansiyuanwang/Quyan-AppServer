@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import { getLogger, LogCategory } from "@/util/logger";
+import { SYSTEM_OAUTH_CLIENTS } from "@/constant/system-oauth-clients";
 
 const logger = getLogger("OAuthClientBootstrap", LogCategory.APPLICATION);
 
@@ -24,7 +25,7 @@ export class OAuthClientBootstrapService {
    * 不创建，仅验证和记录警告
    */
   async verifySystemClients(): Promise<void> {
-    const systemClientIds = ["quyan-cli"];
+    const systemClientIds = Object.values(SYSTEM_OAUTH_CLIENTS).map((client) => client.clientId);
 
     for (const clientId of systemClientIds) {
       const client = await this.prisma.oAuthClient.findUnique({

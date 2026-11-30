@@ -182,6 +182,7 @@ export const routeCatalog = attachLegacyPaths([
   { name: 'authVerification', group: 'shared', path: '/auth/verify' },
   { name: 'oauthResult', group: 'identity', path: '/oauth/result' },
   { name: 'oauthAuthorize', group: 'identity', path: '/oauth/authorize' },
+  { name: 'oauthDevice', group: 'identity', path: '/oauth/device' },
   { name: 'externalAuthCallback', group: 'identity', path: '/auth/external/:provider/callback' },
   { name: 'qrApproval', group: 'identity', path: '/auth/qr-approve' },
   { name: 'authPasskeyManagement', group: 'identity', path: '/auth/passkeys' },

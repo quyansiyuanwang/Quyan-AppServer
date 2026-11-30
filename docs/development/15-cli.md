@@ -76,6 +76,14 @@ Rust CLI 版本以 `apps/cli-native/Cargo.toml` 为准，GitHub 标签使用 `qu
 
 ## OAuth 回调与账户读取
 
+`quyan login`、`quyan login --device` 和 TUI 默认使用 RFC 8628 设备授权。`--no-browser` 供 SSH 等环境手动访问认证站 `/oauth/device`；回车打开网站，打开失败仍保留手动网址。验证码为 `XXXX-XXXX`，有效期 10 分钟，初始轮询间隔 5 秒，遵循 `slow_down` 和网络退避。TUI 后台轮询、显示倒计时并可取消；拒绝、过期或取消后可重新发起。网站沿用登录、2FA、安全验证和明确授权。显式 `--browser` 与 `--qrcode` 保留原方式。
+
+设备登录策略集中在后端 `services/oauth/device-login-policy.ts`：访问令牌 15 分钟，成功轮换刷新令牌后重置 180 天闲置期限。服务端撤销设备或修改/重置密码后，请求认证和刷新立即拒绝旧设备会话。账户安全页提供独立的分页设备管理，不与 2FA 受信任设备混用。
+
+`core/session.rs` 保存兼容旧数据的认证类型、服务端来源及过期时间元数据，并按 OAuth 或二维码 JWT 调用对应刷新接口。API 层临近过期主动续期，只有共享 `TOKEN_EXPIRED` 错误码允许续期后重试一次；重试重新生成重放签名。进程内 Mutex 和平台数据目录 `Quyan/account-session.lock` 的 fs2 锁串行刷新，取得锁后重新读取密钥链。该锁与共享密钥链一致，不受 `QUYAN_CONFIG_DIR` 影响。
+
+`quyan logout` 尝试远端撤销并仅清除账户登录凭证，保留独立导入的 AccessKey、Relay、Product 凭证、本地配置和 Router 配置档；远端失败明确提示。旧凭证不自动升级为长期设备会话。登录提示写 stderr，`--json` stdout 只输出最终 JSON；测试通过本地模拟服务和内存凭证存储验证，不访问真实密钥链。
+
 浏览器登录成功后 TUI 自动回主菜单，更新凭证状态并记录无敏感信息的事件。loopback HTTP 入口校验路径、state、重复参数与请求大小；无关或错误 state 请求不消耗登录会话。只有交换 Token 与系统密钥链保存成功后，才向配置的认证域 `/oauth/result?status=success` 返回 303；失败使用非成功状态。跳转启用 no-store/no-referrer，不携带授权码、state 或凭证。结果页不参与认证和授权判定。
 
 账户概览 GET 路径由 `build.rs` 根据现有 OpenAPI operationId 生成到 `OUT_DIR/account_routes.rs`；不再手写误用仅支持 PATCH 的 `me/profile`。既有 shared/OpenAPI 仍为契约事实源。

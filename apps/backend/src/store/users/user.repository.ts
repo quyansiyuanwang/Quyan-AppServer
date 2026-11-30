@@ -191,6 +191,16 @@ export class UserRepository implements UserStore {
   }
 
   async updateById(id: string, data: Prisma.UserUncheckedUpdateInput): Promise<User> {
+    if (data.password !== undefined)
+      return prisma.$transaction(async (tx) => {
+        const user = await tx.user.update({ where: { id }, data });
+        await tx.oAuthDeviceSession.updateMany({
+          where: { userId: id, revokedAt: null },
+          data: { revokedAt: new Date(), status: 0 },
+        });
+        await tx.oAuthDeviceAuthorization.updateMany({ where: { userId: id, consumedAt: null }, data: { status: 0 } });
+        return user;
+      });
     return prisma.user.update({
       where: { id },
       data,

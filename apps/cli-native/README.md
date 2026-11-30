@@ -42,7 +42,26 @@ machine output, and `quyan --json` returns local status. `--lang` overrides the
 saved locale for one run; `--no-color` or `NO_COLOR` disables colors. Redirected
 sessions use explicit subcommands instead of opening a TUI.
 
-Browser login opens the identity site at `/oauth/authorize` (normally
+`quyan login` and the TUI use device authorization by default. The terminal shows
+an `XXXX-XXXX` code and the authentication website; press Enter to open it, or use
+`quyan login --no-browser` and authorize from another device. Codes last ten minutes.
+The website requires sign-in, applicable 2FA, and explicit consent. The TUI shows
+remaining time and supports cancellation. `--json` sends prompts to stderr.
+
+Device access tokens last 15 minutes. Successful refresh rotates the refresh token
+and extends the 180-day idle period. Requests renew shortly before expiry and retry
+once only for the server's explicit token-expired error. A process mutex and shared
+`fs2` file lock coordinate keychain updates across CLI instances. Tests use local
+mock servers and memory credentials instead of the user's keychain.
+
+Manage and revoke devices in account security, separately from 2FA trusted devices.
+Revocation and password changes invalidate device sessions immediately. `quyan logout`
+attempts remote revocation, clears account login credentials, and preserves imported
+AccessKeys, Relay tokens, product keys, configuration, and Router profiles. Remote
+revocation failures are reported explicitly. Existing credentials remain compatible
+and are not automatically upgraded to device sessions.
+
+Explicit `quyan login --browser` opens the identity site at `/oauth/authorize` (normally
 `https://auth.qysyw.cn`) and exchanges the returned code through the API at
 `/v1/oauth/token`. The API authorization endpoint is protected and is not a
 browser page. The CLI uses the pre-registered loopback callback

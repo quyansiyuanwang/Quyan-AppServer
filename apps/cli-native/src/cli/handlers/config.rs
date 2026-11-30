@@ -4,7 +4,7 @@ use serde_json::json;
 use crate::cli::ConfigCommand;
 use crate::core::{config, credentials::Credentials};
 
-pub fn handle_config(
+pub async fn handle_config(
     command: ConfigCommand,
     cfg: &mut config::Config,
     creds: &Credentials,
@@ -18,6 +18,7 @@ pub fn handle_config(
             super::common::print_value(json!({"key":key,"value":value}), json_output)
         }
         ConfigCommand::Reset => {
+            let _lock = crate::core::session::account_lock().await?;
             config::reset()?;
             super::common::print_value(json!({"reset":true}), json_output)
         }
