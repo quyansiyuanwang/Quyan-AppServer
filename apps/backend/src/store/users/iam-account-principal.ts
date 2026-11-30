@@ -13,16 +13,20 @@ export function activeIamAccountUsers(accountOwnerId: string) {
 /** Recheck persisted account membership and session state within the repository's read or commit boundary. */
 export async function assertIamAccountPrincipal(principal: IamPrincipal, tx: Prisma.TransactionClient = prisma) {
   if (principal.subjectUserId !== principal.principalUserId) throw iamAccountDenied();
-  const [actor, owner] = await Promise.all([
-    tx.user.findFirst({
-      where: { ...activeIamAccountUsers(principal.accountOwnerId), id: principal.subjectUserId },
-      select: { id: true },
-    }),
-    tx.user.findFirst({
-      where: { ...activeIamAccountUsers(principal.accountOwnerId), id: principal.accountOwnerId },
-      select: { id: true },
-    }),
-  ]);
+  const actorRead = tx.user.findFirst({
+    where: { ...activeIamAccountUsers(principal.accountOwnerId), id: principal.subjectUserId },
+    select: { id: true },
+  });
+  const [actor, owner] =
+    principal.subjectUserId === principal.accountOwnerId
+      ? await actorRead.then((actor) => [actor, actor])
+      : await Promise.all([
+          actorRead,
+          tx.user.findFirst({
+            where: { ...activeIamAccountUsers(principal.accountOwnerId), id: principal.accountOwnerId },
+            select: { id: true },
+          }),
+        ]);
   if (!actor || !owner) throw iamAccountDenied();
   if (principal.subjectType === "assumed_role" || principal.assumedRoleId || principal.roleSessionId) {
     if (principal.subjectType !== "assumed_role" || !principal.assumedRoleId || !principal.roleSessionId)

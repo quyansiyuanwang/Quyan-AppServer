@@ -1,6 +1,14 @@
 <template>
-  <section class="token-mapping-editor" data-testid="token-mapping-editor">
+  <section
+    class="token-mapping-editor"
+    data-testid="token-mapping-editor"
+    :aria-busy="inspectionLoading"
+  >
     <el-alert :title="i18ns.t('relay.tokenMappingHelp')" type="info" :closable="false" />
+    <el-alert v-if="candidateError" :title="candidateError" type="error" :closable="false" />
+    <el-button v-if="candidateError" data-testid="retry-candidates" @click="loadCandidates()">{{
+      i18ns.t('refresh')
+    }}</el-button>
     <article
       v-for="(rule, index) in modelValue"
       :key="index"
@@ -179,6 +187,9 @@
         i18ns.t('relay.tokenMappingPreviewHint')
       }}</el-text>
       <el-text v-if="previewError" type="danger" role="alert">{{ previewError }}</el-text>
+      <el-button v-if="previewError" data-testid="retry-preview" @click="preview()">{{
+        i18ns.t('refresh')
+      }}</el-button>
       <div v-loading="previewLoading" aria-live="polite">
         <el-table v-if="previewResult" :data="previewResult.items" size="small">
           <el-table-column
@@ -248,6 +259,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { RELAY_MODEL_MAPPING_EDITOR_POLICY } from '@/constant/relay-model-mapping'
 import {
   analyzeRelayTokenModelMappingRules,
   normalizeRelayTokenModelMappingRules,
@@ -267,7 +279,10 @@ const props = defineProps<{
   availableModels: string[]
   draft: PreviewRequest['draft']
 }>()
-const emit = defineEmits<{ 'update:modelValue': [RelayTokenModelMappingRule[]] }>()
+const emit = defineEmits<{
+  'update:modelValue': [RelayTokenModelMappingRule[]]
+  'inspection-state': [state: { loading: boolean; pending: boolean; failed: boolean }]
+}>()
 const diagnostics = computed(() => analyzeRelayTokenModelMappingRules(props.modelValue))
 const diagnosticLabel = (item: Diagnostic) => {
   const message =
@@ -335,8 +350,7 @@ async function exportRules() {
   else ElMessage.error(i18ns.t('copyFailed'))
 }
 
-const pageSize = 20
-const DEBOUNCE_MS = 300
+const { pageSize, debounceMs: DEBOUNCE_MS } = RELAY_MODEL_MAPPING_EDITOR_POLICY
 const formats = ['openai-chat-completions', 'openai-responses', 'anthropic', 'gemini'] as const
 const requestModel = ref(''),
   requestFormat = ref<(typeof formats)[number]>('openai-chat-completions')
@@ -376,6 +390,23 @@ const candidateRoutingKey = computed(() => {
 })
 type CandidateResult = Awaited<ReturnType<typeof relayTokenService.getModelMappingChannelOptions>>
 const candidateRequests = new Map<string, Promise<CandidateResult>>()
+// Cache only already-authorized suggestion pages, never a save/admission decision.
+// Each editor instance belongs to one drawer; route/identity changes clear it.
+const candidateCache = new Map<string, { result: CandidateResult; expiresAt: number }>()
+const previewCache = new Map<string, { result: PreviewResult; expiresAt: number }>()
+let candidateEpoch = 0
+const candidateScheduled = ref(false),
+  previewScheduled = ref(false)
+const inspectionLoading = computed(() => candidateLoading.value || previewLoading.value)
+watch(
+  () => ({
+    loading: inspectionLoading.value,
+    pending: inspectionLoading.value || candidateScheduled.value || previewScheduled.value,
+    failed: Boolean(candidateError.value || previewError.value),
+  }),
+  (state) => emit('inspection-state', state),
+  { immediate: true, flush: 'sync' },
+)
 let previewSequence = 0,
   candidateSequence = 0,
   disposed = false
@@ -399,6 +430,7 @@ function openScope(index: number) {
 }
 async function loadCandidates() {
   clearTimeout(candidateTimer)
+  candidateScheduled.value = false
   const request = ++candidateSequence
   candidateLoading.value = true
   candidateError.value = ''
@@ -409,8 +441,14 @@ async function loadCandidates() {
     candidatePage.value,
     selectedIds,
   ])
+  const epoch = candidateEpoch
   try {
-    let pending = candidateRequests.get(key)
+    const cached = candidateCache.get(key)
+    if (cached && cached.expiresAt <= Date.now()) candidateCache.delete(key)
+    let pending =
+      cached && cached.expiresAt > Date.now()
+        ? Promise.resolve(cached.result)
+        : candidateRequests.get(key)
     if (!pending) {
       pending = relayTokenService.getModelMappingChannelOptions({
         draft: { ...props.draft, modelMappingRules: props.modelValue },
@@ -420,6 +458,19 @@ async function loadCandidates() {
         pageSize,
       })
       candidateRequests.set(key, pending)
+      void pending.then(
+        (result) => {
+          if (disposed || epoch !== candidateEpoch) return
+          candidateCache.delete(key)
+          candidateCache.set(key, {
+            result,
+            expiresAt: Date.now() + RELAY_MODEL_MAPPING_EDITOR_POLICY.cacheLifetimeMs,
+          })
+          while (candidateCache.size > RELAY_MODEL_MAPPING_EDITOR_POLICY.cachedPages)
+            candidateCache.delete(candidateCache.keys().next().value!)
+        },
+        () => undefined,
+      )
       const forget = () => {
         if (candidateRequests.get(key) === pending) candidateRequests.delete(key)
       }
@@ -438,18 +489,36 @@ async function loadCandidates() {
   }
 }
 async function preview() {
+  previewScheduled.value = false
   const request = ++previewSequence
   if (!requestModel.value || diagnostics.value.some((item) => item.severity === 'error')) return
   previewLoading.value = true
+  previewError.value = ''
+  const input: PreviewRequest = {
+    draft: { ...props.draft, modelMappingRules: props.modelValue },
+    requestModel: requestModel.value,
+    requestFormat: requestFormat.value,
+    page: previewPage.value,
+    pageSize,
+  }
+  const key = JSON.stringify(input),
+    epoch = candidateEpoch
   try {
-    const result = await relayTokenService.previewModelMapping({
-      draft: { ...props.draft, modelMappingRules: props.modelValue },
-      requestModel: requestModel.value,
-      requestFormat: requestFormat.value,
-      page: previewPage.value,
-      pageSize,
-    })
+    const cached = previewCache.get(key)
+    const result =
+      cached && cached.expiresAt > Date.now()
+        ? cached.result
+        : await relayTokenService.previewModelMapping(input)
     if (disposed || request !== previewSequence) return
+    if (epoch === candidateEpoch && result !== cached?.result) {
+      previewCache.delete(key)
+      previewCache.set(key, {
+        result,
+        expiresAt: Date.now() + RELAY_MODEL_MAPPING_EDITOR_POLICY.cacheLifetimeMs,
+      })
+      while (previewCache.size > RELAY_MODEL_MAPPING_EDITOR_POLICY.cachedPages)
+        previewCache.delete(previewCache.keys().next().value!)
+    }
     previewResult.value = result
   } catch {
     if (!disposed && request === previewSequence) previewError.value = i18ns.t('relay.loadFailed')
@@ -504,7 +573,9 @@ watch(
     previewResult.value = undefined
     previewError.value = ''
     previewLoading.value = false
-    previewTimer = setTimeout(() => void preview(), DEBOUNCE_MS)
+    previewScheduled.value =
+      Boolean(requestModel.value) && !diagnostics.value.some((item) => item.severity === 'error')
+    if (previewScheduled.value) previewTimer = setTimeout(() => void preview(), DEBOUNCE_MS)
   },
   { deep: true, flush: 'sync' },
 )
@@ -518,6 +589,7 @@ watch(
     candidateTotal.value = 0
     candidateLoading.value = false
     candidateError.value = ''
+    candidateScheduled.value = true
     candidateTimer = setTimeout(() => void loadCandidates(), DEBOUNCE_MS)
   },
   { immediate: true, flush: 'sync' },
@@ -526,7 +598,10 @@ watch(
   candidateRoutingKey,
   () => {
     selectedNames.value = {}
+    ++candidateEpoch
     candidateRequests.clear()
+    candidateCache.clear()
+    previewCache.clear()
   },
   { flush: 'sync' },
 )
@@ -537,6 +612,8 @@ onBeforeUnmount(() => {
   clearTimeout(previewTimer)
   clearTimeout(candidateTimer)
   candidateRequests.clear()
+  candidateCache.clear()
+  previewCache.clear()
 })
 </script>
 

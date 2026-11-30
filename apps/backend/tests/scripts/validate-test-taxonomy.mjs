@@ -30,7 +30,7 @@ for (const rule of rules) {
 
     if (rule.directory === "unit") {
       const content = await readFile(file, "utf8");
-      if (/^import\s+.*(?:@\/config\/database|\.\.\/.*\/src\/config\/database)/mu.test(content))
+      if (/^import\s+.*(?:@\/config\/database|\.\.\/.*\/src\/config\/database)["']/mu.test(content))
         errors.push(`${relative} imports the Prisma runtime and belongs in tests/database`);
     }
   }

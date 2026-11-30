@@ -4,6 +4,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RelayTokenModelMappingRule } from '@quyan/shared'
 import TokenModelMappingRulesEditor from '@/components/relay/TokenModelMappingRulesEditor.vue'
+import { RELAY_MODEL_MAPPING_EDITOR_POLICY } from '@/constant/relay-model-mapping'
 import { getLocale, i18ns, setLocale } from '@/locales'
 
 const { previewMock, candidatesMock, copyMock } = vi.hoisted(() => ({
@@ -365,11 +366,9 @@ describe('token owned mapping rules', () => {
     expect(candidatesMock).toHaveBeenCalledTimes(1)
     draft.value.failoverConfig.maxAcceptedChannelMultiplier = null
     await tick()
-    expect(previewMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        draft: expect.objectContaining({ failoverConfig: { maxAcceptedChannelMultiplier: null } }),
-      }),
-    )
+    // Returning to the exact same draft reuses its drawer-local preview.
+    expect(previewMock).toHaveBeenCalledTimes(2)
+    expect(editor.findComponent(ElTable).exists()).toBe(true)
   })
 
   it('keeps preloaded candidates while model text, preference and preview-only policies change', async () => {
@@ -393,6 +392,27 @@ describe('token owned mapping rules', () => {
     draft.value.memberTokenConfigs[0]!.enabled = false
     await tick()
     expect(candidatesMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('reuses exact preview pages until expiry without sharing them across target users', async () => {
+    const { editor, draft } = mountEditor()
+    const model = editor.findAllComponents(ElSelect).at(-2)!
+    previewMock.mockImplementation(async (input) => result(input.requestModel))
+    model.vm.$emit('update:modelValue', 'first')
+    await tick()
+    model.vm.$emit('update:modelValue', 'second')
+    await tick()
+    model.vm.$emit('update:modelValue', 'first')
+    await tick()
+    expect(previewMock).toHaveBeenCalledTimes(2)
+    expect(editor.findComponent(ElTable).props('data')[0].channelName).toBe('first')
+    await vi.advanceTimersByTimeAsync(RELAY_MODEL_MAPPING_EDITOR_POLICY.cacheLifetimeMs + 1)
+    model.vm.$emit('update:modelValue', 'second')
+    await tick()
+    expect(previewMock).toHaveBeenCalledTimes(3)
+    draft.value.targetUserId = 'other-owner'
+    await tick()
+    expect(previewMock).toHaveBeenCalledTimes(4)
   })
 
   it('shares in-flight preloads with repeated dropdown opens and allows retries after failure', async () => {
@@ -420,6 +440,11 @@ describe('token owned mapping rules', () => {
     expect(
       editor.findAllComponents(ElOption).some((item) => item.props('label') === 'Fresh channel'),
     ).toBe(true)
+    scope.vm.$emit('visible-change', true)
+    await flushPromises()
+    expect(candidatesMock).toHaveBeenCalledTimes(1)
+    // Only a drawer-local suggestion cache: expiry must fetch fresh admission.
+    await vi.advanceTimersByTimeAsync(RELAY_MODEL_MAPPING_EDITOR_POLICY.cacheLifetimeMs + 1)
     candidatesMock.mockRejectedValueOnce(new Error('fixture-only failure'))
     scope.vm.$emit('visible-change', true)
     await flushPromises()
@@ -428,6 +453,37 @@ describe('token owned mapping rules', () => {
     await flushPromises()
     expect(candidatesMock).toHaveBeenCalledTimes(3)
     expect(editor.text()).not.toContain(i18ns.t('relay.loadFailed'))
+  })
+
+  it('emits pending/loading states across the debounce window and refuses to reuse another route cache', async () => {
+    const pending = deferred<{
+      items: { id: string; name: string }[]
+      total: number
+      page: number
+      pageSize: number
+    }>()
+    candidatesMock.mockReturnValueOnce(pending.promise)
+    const { editor, draft } = mountEditor()
+    const latest = () => editor.emitted('inspection-state')!.at(-1)![0]
+    expect(latest()).toMatchObject({ pending: true, loading: false })
+    await tick()
+    expect(latest()).toMatchObject({ pending: true, loading: true })
+    pending.resolve({
+      items: [{ id: 'channel-a', name: 'Cached' }],
+      total: 1,
+      page: 1,
+      pageSize: 20,
+    })
+    await flushPromises()
+    expect(latest()).toEqual({ pending: false, loading: false, failed: false })
+    draft.value.targetUserId = 'different-owner'
+    await tick()
+    expect(candidatesMock).toHaveBeenCalledTimes(2)
+    expect(candidatesMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        draft: expect.objectContaining({ targetUserId: 'different-owner' }),
+      }),
+    )
   })
 
   it('discards a pending candidate response when switching tokens, including switching back', async () => {

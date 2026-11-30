@@ -30,7 +30,7 @@ import { parseLegacyPermissions, legacyPermissionsToPolicy, legacyPermissionsToP
 import { IAM_BACKFILL_CREATOR, isGeneratedLegacyPolicyDocument } from "./migration/legacy-policy-provenance";
 import { parseIamPolicy } from "./parser/policy-parser";
 import { IamResourceConditionService } from "./condition/resource-condition.service";
-import { evaluatePolicies } from "./evaluator/policy-evaluator";
+import { evaluatePolicyRequests } from "./evaluator/policy-evaluator";
 import type { IamPolicyInput } from "./evaluator/policy-evaluator";
 
 const deny = () =>
@@ -86,10 +86,10 @@ export class IamAuthorizationService {
       addLegacy("legacy:group:" + user.group.id, user.group.permissions);
     if (!assumedSession) addLegacy("legacy:user:adds:" + user.id, user.permissionAdds);
     if (!assumedSession) addLegacy("legacy:user:removes:" + user.id, user.permissionRemoves, "Deny");
-    const bindings = assumedSession
+    const boundRoleIds = assumedSession
       ? []
-      : await this.roles.listRoleBindingsForUser(user.id, user.group?.status === 1 ? user.groupId : null);
-    const roleIds = new Set(bindings.map((binding) => binding.roleId));
+      : await this.roles.listRoleIdsForUser(user.id, user.group?.status === 1 ? user.groupId : null);
+    const roleIds = new Set(boundRoleIds);
     if (principal.roleSessionId) {
       const session = await this.roles.findActiveRoleSession(principal.roleSessionId);
       if (
@@ -110,13 +110,14 @@ export class IamAuthorizationService {
       const role = await this.roles.findRoleById(roleId);
       if (!role || role.status !== 1 || role.accountOwnerId !== principal.accountOwnerId) throw deny();
     }
-    const attached = [
-      ...(!assumedSession ? await this.policies.listPoliciesForTarget("user", user.id, principal.accountOwnerId) : []),
-      ...(!assumedSession && user.group?.status === 1 && user.groupId
-        ? await this.policies.listPoliciesForTarget("group", user.groupId, principal.accountOwnerId)
-        : []),
-      ...(await this.policies.listPoliciesForTargets("role", [...roleIds], principal.accountOwnerId)),
-    ];
+    const [userPolicies, groupPolicies, rolePolicies] = await Promise.all([
+      !assumedSession ? this.policies.listPoliciesForTarget("user", user.id, principal.accountOwnerId) : [],
+      !assumedSession && user.group?.status === 1 && user.groupId
+        ? this.policies.listPoliciesForTarget("group", user.groupId, principal.accountOwnerId)
+        : [],
+      this.policies.listPoliciesForTargets("role", [...roleIds], principal.accountOwnerId),
+    ]);
+    const attached = [...userPolicies, ...groupPolicies, ...rolePolicies];
     const targets: IamAuthorizationTarget[] = assumedSession ? [] : [{ principalType: "user", principalId: user.id }];
     if (!assumedSession && user.group?.status === 1 && user.groupId)
       targets.push({ principalType: "group", principalId: user.groupId });
@@ -429,10 +430,17 @@ export class IamAuthorizationService {
       throw deny();
     await this.assertPlatformCeiling(input.principal, input.action, input.resources);
     const contexts = await this.resourceConditions.contexts(input);
-    return input.resources.map((resource, index) =>
+    // Validate each document once within this synchronous batch, never across live calls.
+    // Unavailable resources must remain denied without evaluating their policies.
+    const requests = input.resources.flatMap((resource, index) =>
+      contexts[index] === undefined ? [] : [{ action: input.action, resource, context: contexts[index] }],
+    );
+    const results = evaluatePolicyRequests(input.policies, requests);
+    let next = 0;
+    return input.resources.map((_, index) =>
       contexts[index] === undefined
         ? { decision: "ImplicitDeny", reason: "invalid-request", matchedStatements: [] }
-        : evaluatePolicies(input.policies, { action: input.action, resource, context: contexts[index] }),
+        : results[next++]!,
     );
   }
   /** Apply to an already account-scoped database page. Do not expose an unfiltered total as an authorized total. */

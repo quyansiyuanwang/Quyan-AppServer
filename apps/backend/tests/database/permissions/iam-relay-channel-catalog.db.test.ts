@@ -170,6 +170,99 @@ afterEach(async () => {
   await prisma.group.deleteMany({ where: { accountOwnerId: owner } });
 });
 describe("native consumer channel catalog", () => {
+  it("skips both topology reads for a standalone scoped catalog without removing proof boundaries", async () => {
+    const standalone = await prisma.relayChannel.create({ data: { name: prefix + "standalone" } });
+    const reads = intercept(),
+      recheck = vi.fn().mockResolvedValue(undefined),
+      decide = vi.fn(async (resources: readonly string[]) => resources.map(() => "Allow"));
+    const result = await RelayChannelCatalogReadRepository.getInstance().read(
+      { subjectUserId: actor, principalUserId: actor, accountOwnerId: owner, subjectType: "sub_user" },
+      decide,
+      recheck,
+      async (snapshot) => snapshot.sources.map((row) => row.id),
+      undefined,
+      { rootIds: [standalone.id], includeModelCatalog: false },
+    );
+    expect(result).toEqual([standalone.id]);
+    expect(reads).toHaveLength(6);
+    expect(reads.filter((args) => args.select?.pooledChildren)).toHaveLength(0);
+    expect(recheck).toHaveBeenCalledTimes(6);
+    expect(decide).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads topology only for admitted pool roots while retaining legacy and strict descendants", async () => {
+    const standalone = await prisma.relayChannel.create({ data: { name: prefix + "standalone" } }),
+      pooled = await prisma.relayChannel.create({ data: { name: prefix + "pooled", channelType: "pooled" } }),
+      denied = await prisma.relayChannel.create({ data: { name: prefix + "denied", channelType: "pooled" } });
+    await prisma.relayChannelMember.create({
+      data: { relayChannelId: pooled.id, memberChannelId: standalone.id, priority: 0 },
+    });
+    const reads = intercept();
+    const result = await RelayChannelCatalogReadRepository.getInstance().read(
+      { subjectUserId: actor, principalUserId: actor, accountOwnerId: owner, subjectType: "sub_user" },
+      async (resources) => resources.map((resource) => (resource === arn(denied.id) ? "ExplicitDeny" : "Allow")),
+      async () => undefined,
+      async (snapshot) => ({
+        ids: snapshot.sources.map((row) => row.id).sort(),
+        members: snapshot.context.graph
+          .get(root)
+          ?.poolMembers.map((edge) => edge.memberChannelId)
+          .sort(),
+      }),
+      undefined,
+      { rootIds: [root, pooled.id, standalone.id, denied.id], includeModelCatalog: false },
+    );
+    expect(result).toEqual({
+      ids: [root, leaf, second, pooled.id, standalone.id].sort(),
+      members: [leaf, second].sort(),
+    });
+    const topologyReads = reads.filter((args) => args.select?.pooledChildren);
+    expect(topologyReads).toHaveLength(2);
+    for (const args of topologyReads)
+      expect(args.where).toEqual({
+        id: { in: [root, pooled.id].sort() },
+        channelType: { in: ["pooled", "automatic-proxy-pool"] },
+      });
+  });
+
+  it.each([true, false])("rejects channel type drift in the final metadata scan (scoped=%s)", async (scoped) => {
+    let metadataReads = 0;
+    intercept((rows, args) => {
+      if (args.select?.providerServiceEnabled && !args.select.name && ++metadataReads === 2)
+        return rows.map((row) => ({ ...(row as object), channelType: "standalone" }));
+      return rows;
+    });
+    await expect(
+      RelayChannelCatalogReadRepository.getInstance().read(
+        { subjectUserId: actor, principalUserId: actor, accountOwnerId: owner, subjectType: "sub_user" },
+        async (resources) => resources.map(() => "Allow"),
+        async () => undefined,
+        async () => ["projection must not escape"],
+        undefined,
+        scoped ? { rootIds: [leaf], includeModelCatalog: false } : undefined,
+      ),
+    ).rejects.toMatchObject({ statusCode: 403 });
+    expect(metadataReads).toBe(2);
+  });
+
+  it.each([true, false])("rejects source channel type drift before projection (scoped=%s)", async (scoped) => {
+    intercept((rows, args) =>
+      args.select?.name ? rows.map((row) => ({ ...(row as object), channelType: "standalone" })) : rows,
+    );
+    const project = vi.fn(async () => ["projection must not run"]);
+    await expect(
+      RelayChannelCatalogReadRepository.getInstance().read(
+        { subjectUserId: actor, principalUserId: actor, accountOwnerId: owner, subjectType: "sub_user" },
+        async (resources) => resources.map(() => "Allow"),
+        async () => undefined,
+        project,
+        undefined,
+        scoped ? { rootIds: [leaf], includeModelCatalog: false } : undefined,
+      ),
+    ).rejects.toMatchObject({ statusCode: 403 });
+    expect(project).not.toHaveBeenCalled();
+  });
+
   it("publishes safe path-correlated model ranges without management rights or rich reads", async () => {
     const rich = vi.spyOn(RelayChannelRepository.getInstance(), "listActive"),
       broad = vi.spyOn(RelayConfigService.getInstance(), "getRelayConfig"),

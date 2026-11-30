@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { computed, defineComponent, inject, provide, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MANAGED_STATUS } from '@/constant/status'
 import { configureRequestErrorNotifier } from '@/utils/requestErrorNotice'
 
@@ -14,6 +14,7 @@ const {
   refreshRelayTokenMock,
   getTokenSwitchLogsMock,
   listChannelsMock,
+  mappingOptionsMock,
   messageSuccessMock,
   messageErrorMock,
   messageWarningMock,
@@ -30,6 +31,7 @@ const {
   refreshRelayTokenMock: vi.fn(),
   getTokenSwitchLogsMock: vi.fn(),
   listChannelsMock: vi.fn(),
+  mappingOptionsMock: vi.fn(),
   messageSuccessMock: vi.fn(),
   messageErrorMock: vi.fn(),
   messageWarningMock: vi.fn(),
@@ -59,12 +61,7 @@ vi.mock('@/service/relayTokenService', () => ({
     updateToken: updateTokenMock,
     duplicateToken: duplicateTokenMock,
     exportTokens: exportTokensMock,
-    getModelMappingChannelOptions: vi.fn(async () => ({
-      items: [],
-      total: 0,
-      page: 1,
-      pageSize: 20,
-    })),
+    getModelMappingChannelOptions: mappingOptionsMock,
     refreshRelayToken: refreshRelayTokenMock,
     toggleTokenStatus: vi.fn(),
     deleteRelayToken: vi.fn(),
@@ -431,8 +428,10 @@ const createRelayTokenFixture = (overrides: Record<string, any> = {}) => ({
 configureRequestErrorNotifier((_title, message) => messageErrorMock(message))
 
 describe('RelayTokenManagementView', () => {
+  afterEach(() => vi.useRealTimers())
   beforeEach(() => {
     vi.clearAllMocks()
+    mappingOptionsMock.mockReset().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
     sortableInstancesMock.length = 0
     window.localStorage.clear()
     deviceModeMock.isDesktop = true
@@ -1693,6 +1692,94 @@ describe('RelayTokenManagementView', () => {
     expect(payload).not.toHaveProperty('channelConfigs')
     wrapper.unmount()
   })
+  it('disables the drawer during channel loading and queues a single save until mapping inspection finishes', async () => {
+    vi.useFakeTimers()
+    let resolveChannels!: (value: unknown) => void
+    let resolveMapping!: (value: unknown) => void
+    listChannelsMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveChannels = resolve
+      }),
+    )
+    mappingOptionsMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveMapping = resolve
+      }),
+    )
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    await vm.openEditDialog(relayToken)
+    await flushPromises()
+    expect(vm.editFormBusy).toBe(true)
+    expect(vm.editSaveBlocked).toBe(true)
+    const pendingSave = vm.handleSave()
+    await vm.handleSave()
+    await vi.advanceTimersByTimeAsync(310)
+    await flushPromises()
+    expect(updateTokenMock).not.toHaveBeenCalled()
+    resolveChannels([channelPrimary, channelSecondary, channelTertiary, automaticProxyPool])
+    await flushPromises()
+    expect(updateTokenMock).not.toHaveBeenCalled()
+    resolveMapping({ items: [], total: 0, page: 1, pageSize: 20 })
+    await flushPromises()
+    await pendingSave
+    expect(updateTokenMock).toHaveBeenCalledTimes(1)
+    expect(vm.saving).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('cancels a queued save when the drawer is closed before its requests finish', async () => {
+    vi.useFakeTimers()
+    let resolveMapping!: (value: unknown) => void
+    mappingOptionsMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveMapping = resolve
+      }),
+    )
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    await vm.openEditDialog(relayToken)
+    await flushPromises()
+    const pendingSave = vm.handleSave()
+    await vi.advanceTimersByTimeAsync(310)
+    await flushPromises()
+    vm.showEditDialog = false
+    await flushPromises()
+    await pendingSave
+    resolveMapping({ items: [], total: 0, page: 1, pageSize: 20 })
+    await flushPromises()
+    expect(updateTokenMock).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('refuses a queued save after failed mapping admission and permits retry', async () => {
+    vi.useFakeTimers()
+    mappingOptionsMock.mockRejectedValueOnce(new Error('fixture-only failure'))
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    await vm.openEditDialog(relayToken)
+    await flushPromises()
+    const pendingSave = vm.handleSave()
+    await vi.advanceTimersByTimeAsync(310)
+    await flushPromises()
+    await pendingSave
+    expect(updateTokenMock).not.toHaveBeenCalled()
+    expect(vm.editSaveBlocked).toBe(true)
+    expect(vm.saving).toBe(false)
+    await wrapper
+      .getComponent(TokenModelMappingRulesEditor)
+      .get('[data-testid="retry-candidates"]')
+      .trigger('click')
+    await flushPromises()
+    expect(vm.editSaveBlocked).toBe(false)
+    await vm.handleSave()
+    expect(updateTokenMock).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
   it('configures a composite copy before creating it while keeping the original immutable', async () => {
     const wrapper = mountView()
     await flushPromises()
