@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { defineComponent } from 'vue'
+import { defineComponent, nextTick } from 'vue'
 
 const { ensureCaptchaTrustMock, warmupCaptchaTrustMock } = vi.hoisted(() => ({
   ensureCaptchaTrustMock: vi.fn(async () => false),
@@ -102,6 +102,8 @@ import { authorizationService } from '@/service/authorizationService'
 import { Notification } from '@/utils/notification'
 import { twoFactorOverlayService } from '@/service/twoFactorOverlayService'
 import router from '@/router'
+import * as centralLoginService from '@/service/centralLoginService'
+import { CustomCode } from '@/constant/custom-code'
 
 const LoginHarness = defineComponent({
   setup: () => ({ state: useLoginOrRegister() }),
@@ -169,6 +171,54 @@ describe('LoginOrRegisterView Turnstile UX', () => {
     wrapper.unmount()
     registerSpy.mockRestore()
     openSpy.mockRestore()
+  })
+
+  it('submits policy acceptance and continues login when the checkbox is already checked', async () => {
+    const challenge = {
+      requiresPolicyConsent: true as const,
+      challengeToken: 'test-policy-challenge',
+      expiresIn: 600,
+    }
+    const loginSpy = vi.spyOn(authorizationService, 'login').mockResolvedValue({
+      code: CustomCode.POLICY_CONSENT_REQUIRED,
+      data: challenge,
+    })
+    const acceptSpy = vi.spyOn(authorizationService, 'acceptPolicyConsent').mockResolvedValue({
+      access_token: 'test-access',
+      user: { username: 'test-user' },
+    } as any)
+    const centralLoginSpy = vi
+      .spyOn(centralLoginService, 'completeCentralLogin')
+      .mockResolvedValue(true)
+    const wrapper = mount(LoginHarness)
+    try {
+      const state = (wrapper.vm as any).state
+      state.formRef.value = { validate: vi.fn(async () => true) }
+      state.loginForm.username = 'test-user'
+      state.loginForm.password = 'test-password'
+      await nextTick()
+      state.loginForm.agreedToLegalPolicies = true
+
+      await state.handleSubmit()
+
+      expect(loginSpy).toHaveBeenCalledWith(
+        'test-user',
+        'test-password',
+        true,
+        expect.any(Function),
+        expect.any(Function),
+      )
+      expect(acceptSpy).toHaveBeenCalledExactlyOnceWith(challenge.challengeToken)
+      expect(centralLoginSpy).toHaveBeenCalledOnce()
+      expect(Notification.notify).not.toHaveBeenCalled()
+      expect(state.policyDialogVisible.value).toBe(false)
+      expect(state.loading.value).toBe(false)
+    } finally {
+      wrapper.unmount()
+      loginSpy.mockRestore()
+      acceptSpy.mockRestore()
+      centralLoginSpy.mockRestore()
+    }
   })
 
   it('keeps the repair entry in the card footer instead of the title slot', async () => {

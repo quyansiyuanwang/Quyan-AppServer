@@ -5,6 +5,7 @@ import { toServiceError } from '@/utils/error-utils'
 import { authorizationService } from '@/service/authorizationService'
 import { cacheObject } from '@/utils/common'
 import { createPasskeyControllerApi } from '@/client/services/passkey-controller.gen'
+import { recoverPolicyConsentChallenge } from '@/service/policyConsentChallenge'
 
 const passkeyApi = cacheObject(() => createPasskeyControllerApi(useRequestStore().getAxios()))
 
@@ -65,9 +66,11 @@ export class PasskeyService {
     sessionId: string,
     response: AuthenticationResponseJSON,
   ): Promise<PasskeyTwoFactorChallenge | PasskeyAuthSuccessPayload | PolicyConsentRequiredData> {
-    const res = await passkeyApi.verifyAuth({
-      body: { response: response as any, sessionId, agreedToLegalPolicies: true },
-    })
+    const res = await passkeyApi
+      .verifyAuth({
+        body: { response: response as any, sessionId, agreedToLegalPolicies: true },
+      })
+      .catch(recoverPolicyConsentChallenge)
 
     const payload = res?.data
 
