@@ -5887,16 +5887,23 @@ export function iamServiceDefinitions(
   return [...services.values()].sort((a, b) => a.code.localeCompare(b.code))
 }
 
+// Index the static catalog once, not on every permission in every live policy reload.
+// This contains no principal data, policy documents or authorization decisions.
+const legacyPermissionActions = new Map(
+  ALL_PERMISSIONS.map((permission) => [permission, [actionForPermission(permission)]]),
+)
+for (const definition of IAM_ACTION_DEFINITIONS) {
+  const permissions = new Set([
+    ...(definition.legacyPermission ? [definition.legacyPermission] : []),
+    ...(definition.legacyPermissions ?? []),
+  ])
+  for (const permission of permissions)
+    legacyPermissionActions.get(permission)?.push(definition.action)
+}
 /** Canonical compatibility Action plus explicitly registered native operations; never infer by name. */
 export function iamActionsForLegacyPermission(permission: Permission): string[] {
-  return [
-    actionForPermission(permission),
-    ...IAM_ACTION_DEFINITIONS.filter(
-      (definition) =>
-        definition.legacyPermission === permission ||
-        definition.legacyPermissions?.includes(permission),
-    ).map((definition) => definition.action),
-  ]
+  // Preserve ordering, duplicates and invalid-permission rejection, without exposing the index.
+  return [...(legacyPermissionActions.get(permission) ?? [actionForPermission(permission)])]
 }
 export function isIamActionForLegacyPermission(action: string, permission: Permission): boolean {
   return iamActionsForLegacyPermission(permission).includes(action)

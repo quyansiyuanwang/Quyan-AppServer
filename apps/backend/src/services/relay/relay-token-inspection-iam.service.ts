@@ -252,10 +252,17 @@ export class RelayTokenInspectionIamService {
       };
       const recheck = async () => {
         assertRequest();
+        // These independent proofs share a release boundary, not a transaction.
+        // Read them together; never reuse an earlier boundary's authority proof.
+        const [currentSnapshot, currentPolicies, currentKeyRevision] = await Promise.all([
+          this.repository.snapshot(identity, profile),
+          this.iam.loadPolicies(principal),
+          captureIamAccessKeyRevision(principal, keyId),
+        ]);
         if (
-          JSON.stringify(await this.repository.snapshot(identity, profile)) !== JSON.stringify(snapshot) ||
-          fingerprintIamPolicies(await this.iam.loadPolicies(principal)) !== fingerprint ||
-          (await captureIamAccessKeyRevision(principal, keyId)) !== keyRevision
+          JSON.stringify(currentSnapshot) !== JSON.stringify(snapshot) ||
+          fingerprintIamPolicies(currentPolicies) !== fingerprint ||
+          currentKeyRevision !== keyRevision
         )
           throw iamAccountDenied();
         // Async proof reads must not allow the request binding to change underneath them.

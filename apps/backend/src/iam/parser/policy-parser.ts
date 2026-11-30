@@ -3,6 +3,7 @@ import { inspectPolicyJson } from "../diagnostics/source-json";
 import type { NormalizedIamPolicyDocument } from "@quyan/shared";
 import { IAM_POLICY_LIMITS, iamPolicyDocumentSchema } from "./policy-schema";
 import { normalizeIamPolicy } from "./policy-normalizer";
+import { IAM_POLICY_CACHE_POLICY, IamPolicyDerivationCache } from "../policy-derivation-cache";
 
 export class IamPolicyValidationError extends Error {
   constructor(readonly reason?: "document-limit") {
@@ -47,7 +48,8 @@ export interface ParsedIamPolicy {
   canonicalJson: string;
   documentHash: string;
 }
-export function readIamPolicyJson(input: unknown): unknown {
+const parsedPolicies = new IamPolicyDerivationCache<ParsedIamPolicy>(IAM_POLICY_CACHE_POLICY.parsed);
+function inspectIamPolicyInput(input: unknown): { input: unknown; serialized: string } {
   if (typeof input === "string") {
     if (Buffer.byteLength(input) > IAM_POLICY_LIMITS.bytes) throw new IamPolicyValidationError();
     const source = inspectPolicyJson(input);
@@ -57,14 +59,22 @@ export function readIamPolicyJson(input: unknown): unknown {
   assertJson(input);
   const serialized = JSON.stringify(input);
   if (!serialized || Buffer.byteLength(serialized) > IAM_POLICY_LIMITS.bytes) throw new IamPolicyValidationError();
-  return input;
+  return { input, serialized };
+}
+export function readIamPolicyJson(input: unknown): unknown {
+  return inspectIamPolicyInput(input).input;
 }
 export function parseIamPolicy(input: unknown): ParsedIamPolicy {
-  const parsed = iamPolicyDocumentSchema.safeParse(readIamPolicyJson(input));
-  if (!parsed.success) throw new IamPolicyValidationError();
-  const document = normalizeIamPolicy(parsed.data);
-  const canonicalJson = JSON.stringify(document);
-  // A compact NotAction must not persist an oversized expanded document.
-  if (Buffer.byteLength(canonicalJson) > IAM_POLICY_LIMITS.bytes) throw new IamPolicyValidationError("document-limit");
-  return { document, canonicalJson, documentHash: createHash("sha256").update(canonicalJson).digest("hex") };
+  // Always reject unsafe objects, duplicate JSON keys and oversized input before a cache lookup.
+  const source = inspectIamPolicyInput(input);
+  return parsedPolicies.getOrCreate(source.serialized, () => {
+    const parsed = iamPolicyDocumentSchema.safeParse(source.input);
+    if (!parsed.success) throw new IamPolicyValidationError();
+    const document = normalizeIamPolicy(parsed.data);
+    const canonicalJson = JSON.stringify(document);
+    // A compact NotAction must not persist an oversized expanded document.
+    if (Buffer.byteLength(canonicalJson) > IAM_POLICY_LIMITS.bytes)
+      throw new IamPolicyValidationError("document-limit");
+    return { document, canonicalJson, documentHash: createHash("sha256").update(canonicalJson).digest("hex") };
+  });
 }

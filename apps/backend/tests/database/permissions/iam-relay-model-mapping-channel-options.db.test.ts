@@ -80,6 +80,50 @@ afterEach(async () => {
 });
 
 describe("scoped model mapping channel inspection", () => {
+  it.each(["ordered", "automatic-explicit", "automatic-inherited"] as const)(
+    "bounds authorization reads for an edited %s draft",
+    async (mode) => {
+      const ordered = mode === "ordered";
+      const token = await prisma.relayToken.create({
+        data: {
+          userId: owner,
+          token: "fixture-only-" + randomUUID(),
+          routingMode: ordered ? "ordered" : "automatic-pool",
+          channelId: ordered ? standalone : null,
+          automaticProxyPoolChannelId: ordered ? null : automatic,
+        },
+      });
+      try {
+        const iam = IamAuthorizationService.getInstance();
+        const loads = vi.spyOn(iam, "loadPolicies");
+        const draft = {
+          editingTokenId: token.id,
+          routingMode: ordered ? ("ordered" as const) : ("automatic-pool" as const),
+          channelId: ordered ? standalone : null,
+          channelConfigs: ordered ? [{ channelId: standalone, priority: 0 }] : [],
+          ...(mode === "automatic-explicit" ? { automaticProxyPoolChannelId: automatic } : {}),
+          modelMappingRules: [],
+          allowedModels: "",
+          requestFormatTransforms: [],
+          memberTokenConfigs: [],
+          blockedAutomaticProxyPoolChannelIds: [],
+          failoverConfig: { maxAcceptedChannelMultiplier: null },
+        };
+        for (let iteration = 0; iteration < 2; iteration++) {
+          loads.mockClear();
+          const result = await RelayTokenModelMappingService.getInstance().channelOptions(
+            owner,
+            { draft, search: "", selectedIds: [], page: 1, pageSize: 20 },
+            request(),
+          );
+          expect(result.items.map((row) => row.id).sort()).toEqual(ordered ? [standalone] : [automatic, pool].sort());
+          expect(loads).toHaveBeenCalledTimes(ordered ? 16 : 20);
+        }
+      } finally {
+        await prisma.relayToken.delete({ where: { id: token.id } });
+      }
+    },
+  );
   it("loads an edited automatic pool despite hidden ordinary routing fields in an old draft", async () => {
     const token = await prisma.relayToken.create({
       data: {

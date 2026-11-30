@@ -11,6 +11,7 @@ import type {
   UpdateRamRoleInput,
 } from "./ram-role.store";
 import { Prisma, type RamRole, type RamRoleSession } from "@prisma/client";
+import { readIamUserRoleIds } from "./iam-role-membership-read";
 
 const ACTIVE_WHERE = { status: AccountStatus.ACTIVE } as const;
 
@@ -127,17 +128,17 @@ export class RamRoleRepository implements RamRoleStore {
     await prisma.ramGroupRoleBinding.deleteMany({ where: { roleId, groupId } });
   }
 
-  async listRoleBindingsForUser(
+  private async resolveRoleBindingScope(
     userId: string,
     groupId?: string | null,
     projection?: { groupAccountOwnerId: string },
-  ): Promise<RamRoleBindingRecord[]> {
+  ): Promise<{ accountOwnerId: string; effectiveGroupId?: string } | null> {
     // Derive scope from persisted identity, never from a caller-supplied group or binding.
     let accountOwnerId: string;
     let effectiveGroupId: string | undefined;
     if (userId) {
       // A projection option must never override a real user's persisted identity.
-      if (projection) return [];
+      if (projection) return null;
       const user = await prisma.user.findFirst({
         where: { id: userId, ...ACTIVE_WHERE },
         select: {
@@ -147,7 +148,7 @@ export class RamRoleRepository implements RamRoleStore {
           group: { select: { id: true, status: true, accountOwnerId: true } },
         },
       });
-      if (!user) return [];
+      if (!user) return null;
       accountOwnerId = user.accountOwnerId || user.id;
       if (
         groupId &&
@@ -159,9 +160,9 @@ export class RamRoleRepository implements RamRoleStore {
     } else {
       // Global groups have no intrinsic namespace. Callers must resolve the real target account first.
       // The default internal call still accepts only account-owned groups for RAM compatibility.
-      if (userId !== "" || !groupId) return [];
+      if (userId !== "" || !groupId) return null;
       const namespace = projection?.groupAccountOwnerId;
-      if (projection && (!namespace || !/^[A-Za-z0-9_-]{1,128}$/.test(namespace))) return [];
+      if (projection && (!namespace || !/^[A-Za-z0-9_-]{1,128}$/.test(namespace))) return null;
       const group = await prisma.group.findFirst({
         where: { id: groupId, ...ACTIVE_WHERE, ...(projection ? {} : { accountOwnerId: { not: null } }) },
         select: { id: true, accountOwnerId: true },
@@ -171,11 +172,41 @@ export class RamRoleRepository implements RamRoleStore {
         group.id !== groupId ||
         (group.accountOwnerId !== null && namespace && group.accountOwnerId !== namespace)
       )
-        return [];
+        return null;
       accountOwnerId = namespace ?? group.accountOwnerId!;
-      if (!accountOwnerId) return [];
+      if (!accountOwnerId) return null;
       effectiveGroupId = group.id;
     }
+    return { accountOwnerId, effectiveGroupId };
+  }
+
+  async listRoleIdsForUser(userId: string, groupId?: string | null): Promise<string[]> {
+    if (userId) return readIamUserRoleIds(userId, groupId);
+    const scope = await this.resolveRoleBindingScope(userId, groupId);
+    if (!scope) return [];
+    const { accountOwnerId, effectiveGroupId } = scope;
+    const groupBindings = effectiveGroupId
+      ? await prisma.ramGroupRoleBinding.findMany({
+          where: {
+            groupId: effectiveGroupId,
+            accountOwnerId,
+            ...ACTIVE_WHERE,
+            role: { accountOwnerId, ...ACTIVE_WHERE },
+          },
+          select: { roleId: true },
+        })
+      : [];
+    return [...new Set(groupBindings.map((binding) => binding.roleId))];
+  }
+
+  async listRoleBindingsForUser(
+    userId: string,
+    groupId?: string | null,
+    projection?: { groupAccountOwnerId: string },
+  ): Promise<RamRoleBindingRecord[]> {
+    const scope = await this.resolveRoleBindingScope(userId, groupId, projection);
+    if (!scope) return [];
+    const { accountOwnerId, effectiveGroupId } = scope;
     const [userBindings, groupBindings] = await Promise.all([
       userId
         ? prisma.ramUserRoleBinding.findMany({

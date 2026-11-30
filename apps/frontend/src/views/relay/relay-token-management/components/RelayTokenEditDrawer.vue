@@ -7,8 +7,19 @@
     class="relay-token-dialog relay-token-edit-dialog"
     :class="isDesktop ? 'relay-token-edit-dialog--desktop' : 'relay-token-edit-dialog--mobile'"
   >
-    <div :class="isDesktop ? '' : 'relay-token-mobile'">
+    <div v-loading="editFormBusy" :class="isDesktop ? '' : 'relay-token-mobile'">
+      <el-alert
+        v-if="state.channelsLoadError.value"
+        :title="i18ns.t('relay.loadFailed')"
+        type="error"
+        :closable="false"
+      />
+      <el-button v-if="state.channelsLoadError.value" @click="state.loadChannels()">{{
+        i18ns.t('refresh')
+      }}</el-button>
       <el-form
+        :disabled="editFormBusy"
+        :aria-busy="editFormBusy"
         :model="editForm"
         :label-width="isDesktop ? '124px' : undefined"
         :label-position="isDesktop ? 'right' : 'top'"
@@ -1271,6 +1282,7 @@
                     v-model="editForm.modelMappingRules"
                     :available-models="channelFilteredModelNames"
                     :draft="modelMappingDraft"
+                    @inspection-state="state.setMappingInspectionState"
                   />
                 </div>
               </el-form-item>
@@ -1281,9 +1293,13 @@
     </div>
     <template #footer>
       <el-button @click="showEditDialog = false">{{ i18ns.t('cancel') }}</el-button>
-      <el-button type="primary" :loading="saving" @click="state.handleSave">{{
-        i18ns.t('confirm')
-      }}</el-button>
+      <el-button
+        type="primary"
+        :loading="saving"
+        :disabled="editSaveBlocked"
+        @click="state.handleSave"
+        >{{ i18ns.t('confirm') }}</el-button
+      >
     </template>
   </el-drawer>
 
@@ -1360,6 +1376,8 @@ const {
   filteredModelIds,
   channelFilteredModelNames,
   saving,
+  editFormBusy,
+  editSaveBlocked,
   showUnavailableChannelWarning,
   unavailableChannelWarningText,
   showMaxRetriesRiskWarning,

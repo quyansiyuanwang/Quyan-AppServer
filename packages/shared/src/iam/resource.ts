@@ -2,6 +2,14 @@ import { IAM_RESOURCE_TYPE_CATALOG, getIamActionDefinition } from './catalog'
 import type { IamResourceTypeDefinition } from './catalog'
 import { matchIamPattern } from './pattern'
 import { IAM_PLATFORM_ACCOUNT_ID } from './platform'
+
+// Only index immutable catalog structure. Ownership, policy and membership stay live.
+const resourceTypesByName = new Map<string, IamResourceTypeDefinition[]>()
+for (const definition of IAM_RESOURCE_TYPE_CATALOG) {
+  const definitions = resourceTypesByName.get(definition.type) ?? []
+  definitions.push(definition)
+  resourceTypesByName.set(definition.type, definitions)
+}
 export const IAM_SUBJECT_TYPES = Object.freeze([
   'root',
   'sub_user',
@@ -40,14 +48,16 @@ export function getIamResourceType(resource: string): IamResourceTypeDefinition 
     return undefined
   const [, service, , accountId, path] = resource.split(':')
   const [type, ...ids] = path!.split('/')
-  return IAM_RESOURCE_TYPE_CATALOG.find(
-    (definition) =>
-      definition.service === service &&
-      definition.type === type &&
-      (definition.accountScope !== 'platform' || accountId === IAM_PLATFORM_ACCOUNT_ID) &&
-      ids.length === definition.identifierSegments &&
-      ids.every((id) => id.length > 0),
-  )
+  return resourceTypesByName
+    .get(type!)
+    ?.find(
+      (definition) =>
+        definition.service === service &&
+        definition.type === type &&
+        (definition.accountScope !== 'platform' || accountId === IAM_PLATFORM_ACCOUNT_ID) &&
+        ids.length === definition.identifierSegments &&
+        ids.every((id) => id.length > 0),
+    )
 }
 export function isValidIamResource(resource: string): boolean {
   return resource === '*' || getIamResourceType(resource) !== undefined
@@ -64,7 +74,10 @@ export function getIamResourcePatternTypes(pattern: string): readonly IamResourc
   const [, service, , accountId, path] = pattern.split(':')
   const [type, ...ids] = path!.split('/')
   if (ids.some((id) => !id)) return []
-  return IAM_RESOURCE_TYPE_CATALOG.filter(
+  const candidates = type!.includes('*')
+    ? IAM_RESOURCE_TYPE_CATALOG
+    : (resourceTypesByName.get(type!) ?? [])
+  return candidates.filter(
     (definition) =>
       matchIamPattern(service!, definition.service) &&
       matchIamPattern(type!, definition.type) &&

@@ -60,6 +60,23 @@ afterEach(() => {
   env.security.iamAuthorizationMode = mode;
 });
 describe("model mapping native inspection admission", () => {
+  it("starts independent authority and policy proofs together but waits for both before inspection", async () => {
+    let release!: () => void;
+    const pending = new Promise<{ users: never[] }>((resolve) => {
+      release = () => resolve({ users: [] });
+    });
+    repository.snapshot.mockResolvedValueOnce({ users: [] }).mockReturnValueOnce(pending);
+    const result = service.modelMapping("model-mapping-channel-options", "actor", [], undefined, request(), project);
+    try {
+      await vi.waitFor(() => expect(iam.loadPolicies).toHaveBeenCalledTimes(2));
+      expect(project).not.toHaveBeenCalled();
+    } finally {
+      release();
+      await result;
+    }
+    expect(project).toHaveBeenCalledOnce();
+    expect(iam.loadPolicies).toHaveBeenCalledTimes(4);
+  });
   it("reuses loaded policies for decisions while rechecking their fingerprint before release", async () => {
     await service.modelMapping("model-mapping-channel-options", "actor", [], undefined, request(), project);
     expect(iam.evaluateLoadedPolicies).toHaveBeenCalled();
