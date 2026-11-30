@@ -14,6 +14,10 @@ import { replaceDocument } from '@/service/navigationService'
 import { cache } from '@/utils/common'
 import { createAuthControllerApi } from '@/client/services/auth-controller.gen'
 import { passwordEncryptionService } from '@/service/passwordEncryptionService'
+import {
+  isPolicyConsentPayload,
+  recoverPolicyConsentChallenge,
+} from '@/service/policyConsentChallenge'
 
 const getAuthControllerApi = cache(() => createAuthControllerApi(useRequestStore().getAxios()))
 
@@ -163,16 +167,18 @@ export class AuthorizationService {
       const result = await this.withCaptchaFallback(
         'login',
         async (_captchaToken) =>
-          await getAuthControllerApi().login(
-            {
-              body: {
-                username,
-                passwordCredential,
-                agreedToLegalPolicies: true,
+          await getAuthControllerApi()
+            .login(
+              {
+                body: {
+                  username,
+                  passwordCredential,
+                  agreedToLegalPolicies: true,
+                },
               },
-            },
-            { errorPresentation: 'local' },
-          ),
+              { errorPresentation: 'local' },
+            )
+            .catch(recoverPolicyConsentChallenge),
         onCaptchaStart,
         onCaptchaEnd,
       )
@@ -196,13 +202,7 @@ export class AuthorizationService {
   }
 
   isPolicyConsentPayload(data: unknown): data is PolicyConsentRequiredData {
-    return (
-      !!data &&
-      typeof data === 'object' &&
-      'requiresPolicyConsent' in data &&
-      (data as { requiresPolicyConsent?: unknown }).requiresPolicyConsent === true &&
-      'challengeToken' in data
-    )
+    return isPolicyConsentPayload(data)
   }
 
   isAuthPayload(data: unknown): data is AuthTokenData {

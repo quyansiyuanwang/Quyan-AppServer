@@ -10,6 +10,7 @@ import type {
   QrLoginSessionContextDto,
   QrLoginSessionStatusResponse,
   StartExternalAuthResponse,
+  PolicyConsentRequiredData,
 } from '@/client/types.gen'
 import { CustomCode } from '@/constant/custom-code'
 import { getBackendLocale } from '@/locales'
@@ -18,6 +19,10 @@ import { useRequestStore } from '@/stores/request'
 import { cache } from '@/utils/common'
 import { localeHeaders } from '@/utils/public-request'
 import { toServiceError } from '@/utils/error-utils'
+import {
+  isPolicyConsentPayload,
+  recoverPolicyConsentChallenge,
+} from '@/service/policyConsentChallenge'
 
 const getAuthControllerApi = cache(() => createAuthControllerApi(useRequestStore().getAxios()))
 
@@ -66,13 +71,19 @@ export class SocialAuthService {
     provider: ExternalAuthProvider,
     code: string,
     state: string,
-  ): Promise<AuthData | ExternalAuthBindingRequiredData | ExternalIdentityItem> {
-    const result = await getAuthControllerApi().externalAuthCallback({
-      path: { provider },
-      params: { code, state },
-    })
+  ): Promise<
+    AuthData | ExternalAuthBindingRequiredData | ExternalIdentityItem | PolicyConsentRequiredData
+  > {
+    const result = await getAuthControllerApi()
+      .externalAuthCallback({
+        path: { provider },
+        params: { code, state },
+      })
+      .catch(recoverPolicyConsentChallenge)
 
     if (result.code === CustomCode.OK && result.data) return result.data as any
+    if (result.code === CustomCode.POLICY_CONSENT_REQUIRED && isPolicyConsentPayload(result.data))
+      return result.data
 
     throw toServiceError(result)
   }
