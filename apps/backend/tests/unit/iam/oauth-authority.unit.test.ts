@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({ oAuthAccessToken: { findUnique: vi.fn() } }));
 vi.mock("@/config/database", () => ({ prisma: db }));
 import { Permission, type IamPrincipal } from "@quyan/shared";
+import { SYSTEM_OAUTH_CLIENTS } from "@/constant/system-oauth-clients";
 import { captureIamOAuthRevision } from "@/store/users/iam-oauth-authority";
 const principal: IamPrincipal = {
   subjectUserId: "actor",
@@ -24,6 +25,28 @@ beforeEach(() => {
   db.oAuthAccessToken.findUnique.mockResolvedValue(valid());
 });
 describe("persisted non-secret OAuth authority", () => {
+  it.each([
+    null,
+    { status: 0, revokedAt: null, idleExpiresAt: new Date(Date.now() + 60000) },
+    { status: 1, revokedAt: new Date(), idleExpiresAt: new Date(Date.now() + 60000) },
+    { status: 1, revokedAt: null, idleExpiresAt: new Date(0) },
+  ])("rejects an unavailable device session %j", async (deviceSession) => {
+    db.oAuthAccessToken.findUnique.mockResolvedValue({
+      ...valid(),
+      deviceSessionId: "device",
+      deviceSession,
+      oauthClient: {
+        ...valid().oauthClient,
+        clientId: SYSTEM_OAUTH_CLIENTS.CLI.clientId,
+        clientType: "public",
+        isSystemClient: true,
+        grantTypes: SYSTEM_OAUTH_CLIENTS.CLI.grantTypes,
+      },
+    });
+    await expect(captureIamOAuthRevision(principal, binding, [Permission.RELAY_TOKEN_READ])).rejects.toMatchObject({
+      statusCode: 403,
+    });
+  });
   it("does not query OAuth storage without an OAuth binding", async () => {
     expect(await captureIamOAuthRevision(principal, undefined, [Permission.RELAY_TOKEN_READ])).toBeUndefined();
     expect(db.oAuthAccessToken.findUnique).not.toHaveBeenCalled();
@@ -89,7 +112,19 @@ describe("persisted non-secret OAuth authority", () => {
         revokedAt: true,
         expiresAt: true,
         scopes: true,
-        oauthClient: { select: { status: true, reviewStatus: true, scopes: true } },
+        deviceSessionId: true,
+        deviceSession: { select: { status: true, revokedAt: true, idleExpiresAt: true } },
+        oauthClient: {
+          select: {
+            status: true,
+            reviewStatus: true,
+            scopes: true,
+            clientId: true,
+            clientType: true,
+            isSystemClient: true,
+            grantTypes: true,
+          },
+        },
       },
     });
   });

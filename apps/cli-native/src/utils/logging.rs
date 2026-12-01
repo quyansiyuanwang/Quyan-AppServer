@@ -146,7 +146,8 @@ pub fn platform_description() -> String {
 pub fn redact(message: &str) -> String {
     let mut output = message.to_string();
     for prefix in [
-        "sk-ak-", "sk-rlt-", "sk-dpk-", "sk-dk-", "sk-ojqa-", "ak_", "rlt_", "dpk_", "dk_", "ojqa_",
+        "sk-ak-", "sk-rlt-", "sk-dpk-", "sk-dk-", "sk-ojqa-", "ak_", "rlt_", "dpk_", "dk_",
+        "ojqa_", "oat_", "ort_", "oac_",
     ] {
         let mut offset = 0;
         while let Some(position) = output[offset..].find(prefix) {

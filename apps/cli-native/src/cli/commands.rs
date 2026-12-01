@@ -61,7 +61,13 @@ pub enum Command {
 
 #[derive(Debug, Args)]
 pub struct LoginArgs {
-    #[arg(long, conflicts_with = "qrcode")]
+    /// Use a one-time device code (the default).
+    #[arg(long, conflicts_with_all = ["browser", "qrcode"])]
+    pub device: bool,
+    /// Print the verification URL without opening a browser.
+    #[arg(long, conflicts_with_all = ["browser", "qrcode"])]
+    pub no_browser: bool,
+    #[arg(long, conflicts_with_all = ["qrcode", "device", "no_browser"])]
     pub browser: bool,
     #[arg(long, conflicts_with = "browser")]
     pub qrcode: bool,

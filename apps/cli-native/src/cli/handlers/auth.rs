@@ -2,7 +2,11 @@ use anyhow::{bail, ensure, Context, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, io::Read, time::Duration};
+use std::{
+    collections::HashMap,
+    io::{IsTerminal, Read},
+    time::Duration,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -10,14 +14,149 @@ use tokio::{
 use url::Url;
 use uuid::Uuid;
 
-use crate::core::credentials::{self, Credentials};
+use crate::core::{
+    credentials::{self, AuthType, Credentials},
+    session::{self, CLI_CLIENT_ID},
+};
 
-const CLI_CLIENT_ID: &str = "quyan-cli";
 const OAUTH_CALLBACK_HOST: &str = "127.0.0.1";
 const OAUTH_CALLBACK_PORT: u16 = 40016;
 const OAUTH_TIMEOUT_SECS: u64 = 300;
 const OAUTH_SCOPES: &str = "profile relay:token:read relay:token:create relay:token:update relay:token:delete relay:channel:read relay:usage:read balance:read";
 const CODE_CHALLENGE_METHOD: &str = "S256";
+
+pub(crate) struct DeviceLoginSession {
+    pub authorization: crate::generated::types::OAuthDeviceAuthorizationResponseDto,
+    pub api_base: String,
+    pub deadline: tokio::time::Instant,
+}
+pub(crate) async fn begin_device_login(api_base: &str) -> Result<DeviceLoginSession> {
+    crate::core::endpoints::validate_endpoint(api_base)?;
+    let response = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?
+        .post(format!(
+            "{}/v1/oauth/device/authorization",
+            api_base.trim_end_matches('/')
+        ))
+        .form(&[
+            ("client_id", CLI_CLIENT_ID),
+            ("scope", OAUTH_SCOPES),
+            ("device_name", "Quyan CLI"),
+        ])
+        .send()
+        .await?;
+    ensure!(
+        response.status().is_success(),
+        "Device sign-in could not be started (HTTP {})",
+        response.status()
+    );
+    let authorization: crate::generated::types::OAuthDeviceAuthorizationResponseDto =
+        response.json().await?;
+    ensure!(
+        authorization.expires_in.is_finite()
+            && authorization.interval.is_finite()
+            && authorization.expires_in > 0.0
+            && authorization.interval > 0.0
+            && authorization.interval <= authorization.expires_in
+            && authorization.interval <= 3600.0
+            && !authorization.device_code.is_empty(),
+        "Invalid device authorization response"
+    );
+    let mut verification = Url::parse(&authorization.verification_uri_complete)?;
+    verification.set_query(None);
+    crate::core::endpoints::validate_endpoint(verification.as_str())?;
+    let lifetime = Duration::from_secs_f64(authorization.expires_in.min(3600.0));
+    Ok(DeviceLoginSession {
+        authorization,
+        api_base: api_base.trim_end_matches('/').into(),
+        deadline: tokio::time::Instant::now() + lifetime,
+    })
+}
+pub(crate) async fn complete_device_login(session: DeviceLoginSession) -> Result<Credentials> {
+    let account = poll_device_login(session).await?;
+    session::save_account(account).await
+}
+pub(crate) async fn poll_device_login(session: DeviceLoginSession) -> Result<Credentials> {
+    poll_device_login_with_backoff(session, Duration::from_secs(1), Duration::from_secs(5)).await
+}
+async fn poll_device_login_with_backoff(
+    session: DeviceLoginSession,
+    minimum: Duration,
+    slowdown: Duration,
+) -> Result<Credentials> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let mut interval = Duration::from_secs_f64(session.authorization.interval).max(minimum);
+    loop {
+        ensure!(
+            tokio::time::Instant::now() + interval < session.deadline,
+            "Device code expired; run quyan login again"
+        );
+        tokio::time::sleep(interval).await;
+        let request = client
+            .post(format!("{}/v1/oauth/token", session.api_base))
+            .form(&[
+                ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+                ("client_id", CLI_CLIENT_ID),
+                ("device_code", session.authorization.device_code.as_str()),
+            ])
+            .send();
+        let response = match tokio::time::timeout_at(session.deadline, request).await {
+            Ok(Ok(response)) => response,
+            Ok(Err(error)) if error.is_timeout() || error.is_connect() => {
+                interval = interval.saturating_mul(2);
+                continue;
+            }
+            Ok(Err(_)) => bail!("Device authorization request failed"),
+            Err(_) => bail!("Device code expired; run quyan login again"),
+        };
+        let status = response.status();
+        let body: Value = response
+            .json()
+            .await
+            .context("Invalid device authorization response")?;
+        if status.is_success() && body.get("access_token").is_some() {
+            return session::credentials_from_response(&body, &session.api_base, AuthType::Device);
+        }
+        match body.get("error").and_then(Value::as_str) {
+            Some("authorization_pending") => {}
+            Some("slow_down") => interval = interval.saturating_add(slowdown),
+            Some("access_denied") => {
+                bail!("Device authorization denied; run quyan login to try again")
+            }
+            Some("expired_token") => bail!("Device code expired; run quyan login again"),
+            _ => bail!("Device authorization failed (HTTP {status}); run quyan login again"),
+        }
+    }
+}
+async fn device_login(base: &str, no_browser: bool) -> Result<Credentials> {
+    let login = begin_device_login(base).await?;
+    eprintln!(
+        "One-time code: {}\nOpen {}",
+        login.authorization.user_code, login.authorization.verification_uri
+    );
+    if !no_browser {
+        if std::io::stdin().is_terminal() {
+            eprintln!("Press Enter to open the browser, or Ctrl+C to cancel.");
+            tokio::task::spawn_blocking(|| {
+                let mut line = String::new();
+                std::io::stdin().read_line(&mut line)
+            })
+            .await??;
+        }
+        if open::that_detached(&login.authorization.verification_uri_complete).is_err() {
+            eprintln!("Could not open the browser. Open the verification URL manually and enter the code.");
+        }
+    }
+    tokio::select! {
+        result = complete_device_login(login) => result,
+        _ = tokio::signal::ctrl_c() => bail!("Device sign-in cancelled"),
+    }
+}
 
 pub async fn handle_login(
     login_args: super::super::LoginArgs,
@@ -25,29 +164,86 @@ pub async fn handle_login(
     auth_base: &str,
     json_output: bool,
 ) -> Result<()> {
-    let creds = if login_args.browser {
-        browser_login(api_base, auth_base).await?
+    if login_args.browser {
+        browser_login(api_base, auth_base).await?;
     } else if login_args.qrcode {
-        qr_login(api_base, &"zh-CN").await?
+        qr_login(api_base, "zh-CN").await?;
     } else {
-        anyhow::bail!("choose --browser or --qrcode")
+        device_login(api_base, login_args.no_browser).await?;
     };
-    if !login_args.browser {
-        credentials::save(&creds)?;
-    }
     super::common::print_value(json!({"loggedIn":true}), json_output)
 }
 
-pub fn handle_logout(json_output: bool) -> Result<()> {
-    crate::core::config::reset()?;
-    super::common::print_value(json!({"loggedOut":true}), json_output)
+pub async fn handle_logout(api_base: &str, json_output: bool) -> Result<()> {
+    let _lock = session::account_lock().await?;
+    let mut saved = credentials::load()?;
+    let remote = revoke_account(&saved, api_base).await;
+    saved.clear_account();
+    credentials::save(&saved)?;
+    if remote.is_err() {
+        eprintln!("Local account credentials cleared. Remote revocation did not complete; revoke this device from account security settings.");
+    }
+    super::common::print_value(
+        json!({"loggedOut":true,"remoteRevoked":remote.is_ok()}),
+        json_output,
+    )
 }
 
-pub fn handle_credential_import(json_output: bool) -> Result<()> {
+async fn revoke_account(saved: &Credentials, base: &str) -> Result<()> {
+    if saved.access_token.is_none() && saved.refresh_token.is_none() {
+        return Ok(());
+    }
+    session::check_origin(saved, base)?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    if saved.is_oauth() {
+        for (hint, token) in [
+            ("refresh_token", saved.refresh_token.as_deref()),
+            ("access_token", saved.access_token.as_deref()),
+        ] {
+            if let Some(token) = token {
+                let response = client
+                    .post(format!("{base}/v1/oauth/revoke"))
+                    .form(&[
+                        ("client_id", CLI_CLIENT_ID),
+                        ("token", token),
+                        ("token_type_hint", hint),
+                    ])
+                    .send()
+                    .await?;
+                ensure!(
+                    response.status().is_success(),
+                    "Remote OAuth revocation failed"
+                );
+            }
+        }
+    } else {
+        let response = crate::core::replay::signed_account_json(
+            &client,
+            base,
+            "/v1/auth/logout",
+            "en",
+            &json!({ "access_token": saved.access_token, "refresh_token": saved.refresh_token }),
+        )
+        .await?
+        .send()
+        .await?;
+        ensure!(
+            response.status().is_success(),
+            "Remote account logout failed"
+        );
+    }
+    Ok(())
+}
+
+pub async fn handle_credential_import(json_output: bool) -> Result<()> {
     let mut value = String::new();
     std::io::stdin().read_to_string(&mut value)?;
     let value = value.trim();
-    let mut creds = credentials::load().unwrap_or_default();
+    let _lock = session::account_lock().await?;
+    let mut creds = credentials::load()?;
     match credentials::classify(value) {
         "access-key" => creds.access_key = Some(value.into()),
         "relay-token" => {
@@ -112,22 +308,12 @@ pub(crate) async fn begin_browser_login(
 }
 
 pub(crate) async fn complete_browser_login(session: BrowserLoginSession) -> Result<Credentials> {
-    complete_browser_login_with_store(session, |mut account| {
-        // Preserve separately imported Access/Relay/Product keys when signing in again.
-        let mut stored = credentials::load()?;
-        stored.access_token = account.access_token.take();
-        stored.refresh_token = account.refresh_token.take();
-        stored.replay_session_id = None;
-        stored.replay_signing_key = None;
-        credentials::save(&stored)?;
-        Ok(stored)
-    })
-    .await
+    complete_browser_login_with_store(session, session::save_account).await
 }
 
-async fn complete_browser_login_with_store(
+async fn complete_browser_login_with_store<F: std::future::Future<Output = Result<Credentials>>>(
     session: BrowserLoginSession,
-    save: impl FnOnce(Credentials) -> Result<Credentials>,
+    save: impl FnOnce(Credentials) -> F,
 ) -> Result<Credentials> {
     let (mut stream, code) = tokio::time::timeout(
         Duration::from_secs(OAUTH_TIMEOUT_SECS),
@@ -136,7 +322,10 @@ async fn complete_browser_login_with_store(
     .await
     .context("OAuth login timed out")??;
     let result = match code {
-        Ok(code) => exchange_browser_code(&session, &code).await.and_then(save),
+        Ok(code) => match exchange_browser_code(&session, &code).await {
+            Ok(account) => save(account).await,
+            Err(error) => Err(error),
+        },
         Err(error) => Err(error),
     };
     // Only claim success after both token exchange and durable credential storage.
@@ -187,6 +376,12 @@ async fn exchange_browser_code(session: &BrowserLoginSession, code: &str) -> Res
         .filter(|token| !token.trim().is_empty())
         .context("OAuth token response did not contain access_token")?;
     Ok(Credentials {
+        auth_type: Some(AuthType::OAuth),
+        server_origin: Some(api_base.clone()),
+        expires_at: body
+            .get("expires_in")
+            .and_then(Value::as_i64)
+            .map(|seconds| chrono::Utc::now().timestamp() + seconds),
         access_token: Some(access_token.to_string()),
         refresh_token: body
             .get("refresh_token")
@@ -329,55 +524,93 @@ fn build_browser_authorization_url(
 }
 
 async fn qr_login(base: &str, locale: &str) -> Result<Credentials> {
-    let client = reqwest::Client::new();
-    let session: Value = client
-        .post(format!("{base}/v1/auth/qr-login/session"))
-        .header("X-Locale", locale)
-        .send()
-        .await?
-        .json()
+    use crate::core::api::{ApiClient, AuthKind};
+    let api = ApiClient::with_endpoints(Credentials::default(), locale, base, base)?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(concat!("quyan/", env!("CARGO_PKG_VERSION")))
+        .build()?;
+    let session: Value = api
+        .request(
+            reqwest::Method::POST,
+            "/v1/auth/qr-login/session",
+            Some(json!({})),
+            AuthKind::None,
+            false,
+        )
         .await?;
     let id = session
-        .get("data")
-        .and_then(|v| v.get("sessionId"))
+        .get("sessionId")
         .and_then(Value::as_str)
         .context("missing sessionId")?;
-    if let Some(code) = session
-        .get("data")
-        .and_then(|v| v.get("qrCodeDataUrl"))
-        .and_then(Value::as_str)
-    {
-        println!("Scan QR:\n{code}");
+    if let Some(code) = session.get("qrCodeDataUrl").and_then(Value::as_str) {
+        eprintln!("Scan QR:\n{code}");
     }
     let deadline = tokio::time::Instant::now() + Duration::from_secs(180);
     loop {
         if tokio::time::Instant::now() > deadline {
             bail!("QR login timed out");
         }
-        let status: Value = client
+        let response = client
             .get(format!("{base}/v1/auth/qr-login/status?sessionId={id}"))
             .send()
-            .await?
-            .json()
             .await?;
+        ensure!(
+            response.status().is_success(),
+            "QR login status request failed"
+        );
+        let cookies = response.headers().clone();
+        let status: Value = response.json().await?;
         if let Some(data) = status.get("data") {
             if data.get("status").and_then(Value::as_str) == Some("approved") {
                 let auth = data.get("auth").context("missing auth")?;
-                return Ok(Credentials {
-                    access_token: auth
-                        .get("access_token")
-                        .and_then(Value::as_str)
-                        .map(String::from),
-                    refresh_token: auth
-                        .get("refresh_token")
-                        .and_then(Value::as_str)
-                        .map(String::from),
-                    ..Default::default()
-                });
+                let mut auth = auth.clone();
+                if auth.get("refresh_token").is_none() {
+                    if let Some(cookie) = refresh_cookie(&cookies) {
+                        auth["refresh_token"] = json!(cookie);
+                    }
+                }
+                let account = session::credentials_from_response(&auth, base, AuthType::Jwt).context("QR login requires additional verification or did not return credentials; use quyan login")?;
+                let saved = session::save_account(account).await?;
+                let _: Value = api
+                    .request(
+                        reqwest::Method::POST,
+                        "/v1/auth/qr-login/consume",
+                        Some(json!({"sessionId":id})),
+                        AuthKind::None,
+                        false,
+                    )
+                    .await?;
+                return Ok(saved);
+            }
+            if matches!(
+                data.get("status").and_then(Value::as_str),
+                Some("rejected" | "expired" | "consumed")
+            ) {
+                bail!("QR login ended; run quyan login again");
             }
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
+}
+
+fn refresh_cookie(headers: &reqwest::header::HeaderMap) -> Option<String> {
+    // The native client can receive HttpOnly cookies. Accept the JWT cookie by
+    // shape rather than duplicating the deployment's configurable cookie name.
+    headers
+        .get_all(reqwest::header::SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .filter_map(|value| {
+            value
+                .split(';')
+                .next()?
+                .split_once('=')
+                .map(|(_, token)| token)
+        })
+        .find(|token| token.split('.').count() == 3 && session::jwt_expiry(token).is_some())
+        .map(String::from)
 }
 
 #[cfg(test)]
@@ -387,6 +620,78 @@ mod tests {
         atomic::{AtomicBool, Ordering},
         Arc,
     };
+
+    fn device_fixture(base: &str) -> DeviceLoginSession {
+        DeviceLoginSession { api_base: base.into(), deadline: tokio::time::Instant::now() + Duration::from_secs(10), authorization: serde_json::from_value(json!({
+            "device_code":"fixture-device-code","user_code":"BCDF-GHJK","verification_uri":"https://auth.example.test/oauth/device","verification_uri_complete":"https://auth.example.test/oauth/device?user_code=BCDF-GHJK","expires_in":600,"interval":0.01
+        })).unwrap() }
+    }
+    #[tokio::test]
+    async fn device_polling_waits_backs_off_and_stops_after_success() {
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = calls.clone();
+        let app = axum::Router::new().route("/v1/oauth/token", axum::routing::post(move |body: String| {
+            let captured = captured.clone();
+            async move {
+                assert!(body.contains("fixture-device-code"));
+                let mut calls = captured.lock().unwrap();
+                calls.push(std::time::Instant::now());
+                if calls.len() == 1 { (axum::http::StatusCode::BAD_REQUEST, axum::Json(json!({"error":"authorization_pending"}))) }
+                else if calls.len() == 2 { (axum::http::StatusCode::BAD_REQUEST, axum::Json(json!({"error":"slow_down"}))) }
+                else { (axum::http::StatusCode::OK, axum::Json(json!({"access_token":"oat_fixture","refresh_token":"ort_fixture","expires_in":900}))) }
+            }
+        }));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let result = poll_device_login_with_backoff(
+            device_fixture(&base),
+            Duration::from_millis(10),
+            Duration::from_millis(60),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.auth_type, Some(AuthType::Device));
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 3);
+        assert!(calls[2].duration_since(calls[1]) >= Duration::from_millis(60));
+        server.abort();
+    }
+    #[tokio::test]
+    async fn cancelling_or_expiring_polling_never_saves_credentials() {
+        let mut expired = device_fixture("http://127.0.0.1:1");
+        expired.deadline = tokio::time::Instant::now();
+        assert!(poll_device_login(expired)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("expired"));
+        let pending = tokio::spawn(poll_device_login(device_fixture("http://127.0.0.1:1")));
+        pending.abort();
+        assert!(pending.await.unwrap_err().is_cancelled());
+    }
+    #[tokio::test]
+    async fn device_denial_is_terminal() {
+        let app = axum::Router::new().fallback(axum::routing::post(|| async {
+            (
+                axum::http::StatusCode::BAD_REQUEST,
+                axum::Json(json!({"error":"access_denied"})),
+            )
+        }));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        assert!(poll_device_login_with_backoff(
+            device_fixture(&base),
+            Duration::from_millis(10),
+            Duration::from_millis(10)
+        )
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("denied"));
+        server.abort();
+    }
 
     #[test]
     fn callback_validates_state_path_and_duplicates() {
@@ -498,7 +803,7 @@ mod tests {
         let saved = Arc::new(AtomicBool::new(false));
         let saved_in_task = saved.clone();
         let login = tokio::spawn(async move {
-            complete_browser_login_with_store(session, |creds| {
+            complete_browser_login_with_store(session, |creds| async move {
                 ensure!(!fail_store, "test keychain unavailable");
                 saved_in_task.store(true, Ordering::SeqCst);
                 Ok(creds)

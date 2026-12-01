@@ -1,4 +1,5 @@
 import { ImpersonationIamService } from "@/services/users/impersonation-iam.service";
+import { isOfficialDeviceClient } from "@/constant/system-oauth-clients";
 import { HttpStatusCode } from "axios";
 import { JWTAccessIns, JWTPayload } from "../../util/auth";
 import { createHash } from "crypto";
@@ -111,8 +112,24 @@ async function authenticateOAuthAccessToken(
     throw new UnauthorizedError("OAuth access token has been revoked", undefined, {
       messageKey: "auth.oauthTokenRevoked",
     });
+  const device = accessToken.deviceSession;
+  if (
+    accessToken.oauthClient.status !== 1 ||
+    accessToken.oauthClient.reviewStatus !== "approved" ||
+    (accessToken.deviceSessionId &&
+      (!isOfficialDeviceClient(accessToken.oauthClient) ||
+        !device ||
+        device.status !== 1 ||
+        device.revokedAt ||
+        device.idleExpiresAt.getTime() <= Date.now()))
+  )
+    throw new UnauthorizedError("OAuth device session or client has been revoked", undefined, {
+      messageKey: "auth.oauthTokenRevoked",
+    });
   if (accessToken.expiresAt.getTime() <= Date.now())
-    throw new UnauthorizedError("OAuth access token has expired", undefined, { messageKey: "auth.oauthTokenExpired" });
+    throw new UnauthorizedError("OAuth access token has expired", CustomCode.TOKEN_EXPIRED, {
+      messageKey: "auth.oauthTokenExpired",
+    });
 
   const tokenScopes = readJsonStringArray(accessToken.scopes);
   const tokenScopeSet = new Set(tokenScopes);

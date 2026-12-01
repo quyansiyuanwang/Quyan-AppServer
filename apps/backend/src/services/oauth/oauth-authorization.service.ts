@@ -14,25 +14,16 @@ import { OAuthAuthorizationRepository } from "@/store/oauth/oauth-authorization.
 import type { OAuthAuthorizationStore } from "@/store/oauth/oauth-authorization.store";
 import { BadRequestError, NotFoundError } from "@/util/errors";
 import { oauthScopeService } from "@/services/oauth/oauth-scope.service";
+import { OAuthProtocolError } from "./oauth-protocol-error";
+import { OAuthDeviceService } from "./oauth-device.service";
+import { DEVICE_LOGIN_POLICY } from "./device-login-policy";
+export { OAuthProtocolError } from "./oauth-protocol-error";
 
 const AUTHORIZATION_CODE_TTL_SECONDS = 5 * 60;
 const ACCESS_TOKEN_PREFIX = "oat_";
 const REFRESH_TOKEN_PREFIX = "ort_";
 const AUTHORIZATION_CODE_PREFIX = "oac_";
 const APPROVED_REVIEW_STATUS = "approved";
-
-export class OAuthProtocolError extends Error {
-  public readonly statusCode: number;
-  public readonly error: string;
-  public readonly errorDescription: string;
-
-  constructor(statusCode: number, error: string, errorDescription: string) {
-    super(errorDescription);
-    this.statusCode = statusCode;
-    this.error = error;
-    this.errorDescription = errorDescription;
-  }
-}
 
 export class OAuthAuthorizationService {
   private static instance: OAuthAuthorizationService;
@@ -133,6 +124,8 @@ export class OAuthAuthorizationService {
   }
 
   async exchangeToken(request: Request, body: OAuthTokenDto): Promise<OAuthTokenResponseDto> {
+    if (body.grant_type === DEVICE_LOGIN_POLICY.grantType)
+      return OAuthDeviceService.getInstance().exchange(body.client_id, body.device_code);
     if (body.grant_type === "authorization_code") return this.exchangeAuthorizationCode(request, body);
     if (body.grant_type === "refresh_token") return this.exchangeRefreshToken(request, body);
 
@@ -153,6 +146,8 @@ export class OAuthAuthorizationService {
       client_secret: body.client_secret,
     });
 
+    if (!body.token_type_hint || body.token_type_hint === "refresh_token")
+      await OAuthDeviceService.getInstance().revokeByToken(client.id, body.token);
     await this.repository.revokeTokenByHash(this.hashOpaqueToken(body.token), body.token_type_hint, client.id);
   }
 
@@ -200,6 +195,8 @@ export class OAuthAuthorizationService {
 
     const refreshToken = body.refresh_token?.trim();
     if (!refreshToken) throw new OAuthProtocolError(400, "invalid_request", "Missing refresh_token");
+    const deviceToken = await OAuthDeviceService.getInstance().refresh(client, refreshToken);
+    if (deviceToken) return deviceToken;
 
     const storedRefreshToken = await this.repository.findRefreshTokenByHash(this.hashOpaqueToken(refreshToken));
     if (!storedRefreshToken) throw new OAuthProtocolError(400, "invalid_grant", "Refresh token is invalid");
@@ -251,7 +248,8 @@ export class OAuthAuthorizationService {
 
     const client = await this.repository.findClientByClientId(clientId);
     if (!client) throw new OAuthProtocolError(401, "invalid_client", "Client authentication failed");
-    this.ensureClientApproved(client);
+    if (client.status !== 1 || client.reviewStatus !== APPROVED_REVIEW_STATUS)
+      throw new OAuthProtocolError(401, "invalid_client", "Client authentication failed");
 
     if (client.clientType === "confidential") {
       if (!clientSecret || !client.clientSecretHash)

@@ -66,6 +66,14 @@ Manage credentials and authentication methods.
 2. Select **Change password**. If 2FA is required, complete verification and wait for the original request to resume.
 3. After a successful change, the page signs you out. Sign in again with the new password. Changing the password does not disable existing 2FA.
 
+#### Signed-in devices
+
+The independent **Signed-in devices** card lists device-login sessions with server pagination. Check the client and device name, granted permissions, authorization time, latest activity, idle deadline, and revocation state. Refresh the list or change pages to inspect other devices.
+
+Choose **Revoke** on a device and confirm the target. Its account access and renewal stop immediately; that device must sign in again. Other devices and independently imported API keys remain separate. Successful renewal starts a new 180-day idle period. Changing or resetting your password also revokes device sessions.
+
+This list differs from **Trusted devices**, which controls repeated 2FA prompts. Removing a 2FA trusted device does not replace revoking its device-login session. To authorize a new CLI device, follow [Quyan CLI]({{DOCS_BASE_URL}}/en/quyan-cli) and explicitly confirm its code and permissions on the authentication website.
+
 #### Bind or unbind an external account
 
 1. Select an available GitHub or WeChat binding entry in the external accounts section. Entries depend on deployment configuration.

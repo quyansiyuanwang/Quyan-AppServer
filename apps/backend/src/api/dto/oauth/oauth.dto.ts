@@ -60,7 +60,8 @@ export interface OAuthAuthorizationDecisionResponseDto {
 }
 
 export interface OAuthTokenDto {
-  grant_type: "authorization_code" | "refresh_token";
+  grant_type: "authorization_code" | "refresh_token" | "urn:ietf:params:oauth:grant-type:device_code";
+  device_code?: string;
   code?: string;
   redirect_uri?: string;
   client_id?: string;

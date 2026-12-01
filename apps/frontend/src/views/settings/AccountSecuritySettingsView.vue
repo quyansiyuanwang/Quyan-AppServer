@@ -316,6 +316,7 @@
           </el-drawer>
         </div>
       </div>
+      <OAuthDeviceSessions />
     </AccountProfileLayout>
 
     <el-drawer
@@ -405,6 +406,7 @@ import { i18ns } from '@/locales'
 import AccessKeyManagementView from './AccessKeyManagementView.vue'
 import PasskeyManagement from './PasskeyManagementView.vue'
 import TrustedDeviceManagement from './TrustedDeviceManagementView.vue'
+import OAuthDeviceSessions from './OAuthDeviceSessions.vue'
 import TrustedDeviceEntryView from './TrustedDeviceEntryView.vue'
 import PermissionWrapper from '@/components/common/PermissionWrapper.vue'
 import { ElMessage, ElMessageBox } from '@/utils/elementPlusRuntime'

@@ -5766,6 +5766,10 @@ const iamBaseActionDefinitions: readonly IamActionDefinition[] = Object.freeze([
     { service: 'oauth', operation: 'ListScopes', accessLevel: 'List' },
     { service: 'oauth', operation: 'GetAuthorizationPreview', accessLevel: 'Read' },
     { service: 'oauth', operation: 'DecideAuthorization', accessLevel: 'Write' },
+    { service: 'oauth', operation: 'GetDeviceAuthorizationPreview', accessLevel: 'Read' },
+    { service: 'oauth', operation: 'DecideDeviceAuthorization', accessLevel: 'Write' },
+    { service: 'oauth', operation: 'ListDeviceSessions', accessLevel: 'List' },
+    { service: 'oauth', operation: 'RevokeDeviceSession', accessLevel: 'Write' },
     { service: 'auth_center', operation: 'GetAuthorizationPreview', accessLevel: 'Read' },
     { service: 'auth_center', operation: 'DecideAuthorization', accessLevel: 'Write' },
   ].map(

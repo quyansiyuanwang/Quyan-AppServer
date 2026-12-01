@@ -36,6 +36,7 @@ import {
 } from "@/api/schema/oauth/oauth.schema";
 import type { ErrorResponse } from "@/api/response";
 import { validateBody } from "@/middleware/validation";
+import { oauthProtocolValidation } from "@/middleware/oauth-protocol-validation";
 import { OAuthAuthorizationService, OAuthProtocolError } from "@/services/oauth/oauth-authorization.service";
 import { oauthScopeService } from "@/services/oauth/oauth-scope.service";
 import type { TypedRequest } from "@/types/express";
@@ -125,12 +126,13 @@ export class OAuthController extends Controller {
   @SuccessResponse(HttpStatusCode.Ok, "OAuth token issued")
   @Response<OAuthErrorResponseDto>(HttpStatusCode.BadRequest, "Invalid token request")
   @Response<OAuthErrorResponseDto>(HttpStatusCode.Unauthorized, "Client authentication failed")
-  @Middlewares(validateBody(oauthTokenBodySchema))
+  @Middlewares(oauthProtocolValidation(oauthTokenBodySchema))
   public async token(
     @Request() request: ExpressRequest,
     @Body() body: OAuthTokenDto,
   ): Promise<OAuthTokenResponseDto | OAuthErrorResponseDto> {
     skipResponseWrapper(request as TypedRequest);
+    this.setHeader("Cache-Control", "no-store");
 
     try {
       return await this.oauthService.exchangeToken(request, body);
@@ -148,13 +150,22 @@ export class OAuthController extends Controller {
 
   @Post("revoke")
   @SuccessResponse(HttpStatusCode.Ok, "OAuth token revoked")
-  @Middlewares(validateBody(oauthRevokeBodySchema))
+  @Middlewares(oauthProtocolValidation(oauthRevokeBodySchema))
   public async revoke(
     @Request() request: ExpressRequest,
     @Body() body: OAuthRevokeTokenDto,
-  ): Promise<OAuthRevokeTokenResponseDto> {
+  ): Promise<OAuthRevokeTokenResponseDto | OAuthErrorResponseDto> {
     skipResponseWrapper(request as TypedRequest);
-    await this.oauthService.revokeToken(request, body);
-    return { revoked: true };
+    this.setHeader("Cache-Control", "no-store");
+    try {
+      await this.oauthService.revokeToken(request, body);
+      return { revoked: true };
+    } catch (error) {
+      if (error instanceof OAuthProtocolError) {
+        this.setStatus(error.statusCode);
+        return { error: error.error, error_description: error.errorDescription };
+      }
+      throw error;
+    }
   }
 }

@@ -19,7 +19,8 @@ export const oauthAuthorizeDecisionBodySchema = oauthAuthorizeQuerySchema.extend
 });
 
 export const oauthTokenBodySchema = z.object({
-  grant_type: z.enum(["authorization_code", "refresh_token"]),
+  grant_type: z.enum(["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"]),
+  device_code: optionalTrimmedString,
   code: optionalTrimmedString,
   redirect_uri: optionalUrlString,
   client_id: optionalTrimmedString,

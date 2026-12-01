@@ -169,6 +169,7 @@ export class OAuthAuthorizationRepository implements OAuthAuthorizationStore {
         },
         include: {
           oauthClient: true,
+          deviceSession: true,
         },
       });
     } catch (error) {
@@ -189,6 +190,12 @@ export class OAuthAuthorizationRepository implements OAuthAuthorizationStore {
           where: { id: accessToken.oauthClientId },
           data: { lastUsedAt },
         });
+        if (accessToken.deviceSessionId) {
+          await tx.oAuthDeviceSession.updateMany({
+            where: { id: accessToken.deviceSessionId, status: MANAGED_STATUS.ENABLED, revokedAt: null },
+            data: { lastUsedAt },
+          });
+        }
       });
     } catch (error) {
       logger.error(`Failed to touch OAuth access token last used: ${id}`, error);

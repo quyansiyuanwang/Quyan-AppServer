@@ -12,6 +12,7 @@ const docsRouteToSlug = {
   register: 'login-register',
   forgotPassword: 'forgot-password',
   authVerification: 'auth-verification',
+  oauthDevice: 'quyan-cli',
   home: 'home-articles',
   chat: 'chat',
   settings: 'account-settings',

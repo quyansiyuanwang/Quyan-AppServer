@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { getOAuthScopeAliases, type IamPrincipal } from "@quyan/shared";
 import { prisma } from "@/config/database";
 import { iamAccountDenied } from "./iam-account-principal";
+import { isOfficialDeviceClient } from "@/constant/system-oauth-clients";
 /** Capture only authorization data; usage counters cannot invalidate concurrent requests. */
 export async function captureIamOAuthRevision(
   principal: IamPrincipal,
@@ -25,7 +26,19 @@ export async function captureIamOAuthRevision(
       revokedAt: true,
       expiresAt: true,
       scopes: true,
-      oauthClient: { select: { status: true, reviewStatus: true, scopes: true } },
+      deviceSessionId: true,
+      deviceSession: { select: { status: true, revokedAt: true, idleExpiresAt: true } },
+      oauthClient: {
+        select: {
+          status: true,
+          reviewStatus: true,
+          scopes: true,
+          clientId: true,
+          clientType: true,
+          isSystemClient: true,
+          grantTypes: true,
+        },
+      },
     },
   });
   const scoped = (scopes: unknown) =>
@@ -37,6 +50,12 @@ export async function captureIamOAuthRevision(
     token.oauthClientId !== binding.clientId ||
     token.status !== 1 ||
     token.revokedAt ||
+    (token.deviceSessionId &&
+      (!isOfficialDeviceClient(token.oauthClient) ||
+        !token.deviceSession ||
+        token.deviceSession.status !== 1 ||
+        token.deviceSession.revokedAt ||
+        token.deviceSession.idleExpiresAt <= new Date())) ||
     token.expiresAt <= new Date() ||
     !scoped(token.scopes) ||
     token.oauthClient.status !== 1 ||

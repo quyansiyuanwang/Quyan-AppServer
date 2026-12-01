@@ -4,6 +4,7 @@ import type {
   OAuthClient,
   OAuthConsent,
   OAuthRefreshToken,
+  OAuthDeviceSession,
 } from "@prisma/client";
 
 export interface OAuthAuthorizationCodeCreateInput {
@@ -31,7 +32,10 @@ export interface OAuthTokenPairCreateInput {
 }
 
 export type OAuthAuthorizationCodeWithClient = OAuthAuthorizationCode & { oauthClient: OAuthClient };
-export type OAuthAccessTokenWithClient = OAuthAccessToken & { oauthClient: OAuthClient };
+export type OAuthAccessTokenWithClient = OAuthAccessToken & {
+  oauthClient: OAuthClient;
+  deviceSession: OAuthDeviceSession | null;
+};
 export type OAuthRefreshTokenWithClient = OAuthRefreshToken & { oauthClient: OAuthClient };
 export type OAuthConsentRecord = OAuthConsent;
 

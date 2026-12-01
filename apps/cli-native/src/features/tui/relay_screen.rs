@@ -338,11 +338,9 @@ impl RelayView {
                             }
                             Confirm::Use { id, .. } => {
                                 let credentials = relay::credentials_with_token(&api, &id).await?;
-                                return tokio::task::spawn_blocking(move || {
-                                    crate::core::credentials::save(&credentials)?;
-                                    Ok(Some(credentials))
-                                })
-                                .await?;
+                                return Ok(Some(
+                                    crate::core::session::save_relay(&credentials).await?,
+                                ));
                             }
                         }
                         Ok(None)

@@ -31,11 +31,11 @@ quyan config set relayBaseUrl <relay-url>
 
 Replace angle-bracket placeholders with actual values. Use HTTPS; HTTP is allowed only for loopback development. URLs cannot include a username, password, query, or fragment. All three addresses should belong to the same trusted deployment.
 
-| Task                                                 | Required credential                                                          |
-| ---------------------------------------------------- | ---------------------------------------------------------------------------- |
-| Account profile, balance, and Relay token management | Browser OAuth login or an account `sk-ak-` AccessKey (legacy `ak_` accepted) |
-| Launch local AI tools to make Relay requests         | `sk-rlt-` Relay token (legacy `rlt_` accepted)                               |
-| Read or update a JSON Endpoints instance             | That instance's `sk-dpk-` product API key (legacy `dpk_` accepted)           |
+| Task                                                 | Required credential                                                                         |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Account profile, balance, and Relay token management | Device login, browser OAuth login, or an account `sk-ak-` AccessKey (legacy `ak_` accepted) |
+| Launch local AI tools to make Relay requests         | `sk-rlt-` Relay token (legacy `rlt_` accepted)                                              |
+| Read or update a JSON Endpoints instance             | That instance's `sk-dpk-` product API key (legacy `dpk_` accepted)                          |
 
 Import one key with `quyan credential import --stdin`: supply its full value from a trusted standard input source, then end the input. Interactive terminals typically use `Ctrl+D` on Linux/macOS or `Ctrl+Z` followed by Enter on Windows. The command saves only after end of input, not after a single Enter. Do not supply multiple keys at once or put keys in command arguments, public scripts, or tickets. Successful import confirms local storage, not server authorization.
 
@@ -43,10 +43,31 @@ Importing replaces the local credential of that type. When the keychain is reada
 
 Ordinary configuration is in `quyan/config.json` under the platform configuration directory. `QUYAN_CONFIG_DIR` changes that directory. **Keychain credentials use one shared record for the current operating system user, without separation by configuration directory or service address.** Changing an address leaves old credentials in place; changing the configuration directory does not isolate accounts.
 
-## Browser OAuth login
+## Device login and session renewal
+
+```bash
+quyan login
+quyan login --device
+quyan login --no-browser
+```
+
+Device login is the default for the CLI and interactive console. The terminal displays an `XXXX-XXXX` verification code and the authentication website. Press Enter to open it, or open the displayed address on another device and enter the code. `--no-browser` skips opening a browser, which works over SSH without a loopback callback. Browser launch failure still allows manual authorization.
+
+Sign in on the website, complete any required security verification or 2FA, and check the code, client, device name, and requested permissions before explicitly approving or denying. Opening a link or previewing permissions does not approve access. Only official clients enabled by this deployment can use device login.
+
+The code expires after 10 minutes. The CLI polls every 5 seconds initially and waits longer if the server requests it. The TUI shows the code, address, remaining time, and cancellation hint; Esc cancels. After denial, expiry, or cancellation, start a new login. With `--json`, prompts go to stderr and stdout contains only the final JSON result.
+
+Device access tokens last 15 minutes. Successful renewal rotates the refresh token and starts a new 180-day idle period, so continued use can keep the device signed in. Account requests renew credentials shortly before expiry. Only an explicit token-expired response permits one renewal and retry. Revoked or disabled sessions require a new login; the CLI does not switch to an imported AccessKey after an OAuth failure.
+
+Credentials remain in the system keychain. Concurrent CLI processes coordinate renewal and reuse the latest saved credentials. Account credentials saved by new logins are bound to the configured API server. Older credentials remain compatible but do not automatically become device sessions.
+
+In **Settings → Account security → Signed-in devices**, browse devices and confirm revocation for one device. Revocation immediately blocks its account access and renewal. Changing or resetting the password also revokes device sessions. This list is separate from trusted devices used for 2FA.
+
+### Explicit browser and QR login
 
 ```bash
 quyan login --browser
+quyan login --qrcode
 quyan account
 quyan relay token list
 ```
@@ -61,7 +82,7 @@ Browser login requests fixed scopes: profile and balance read, plus Relay token 
 
 After approval, the CLI exchanges the code and saves credentials to the system keychain before redirecting to the identity site's result page. No authorization code or token is sent to that page; it displays the result reported by the CLI. Close the tab and return to the terminal. The TUI returns to its menu on success and retains errors on failure. If the callback is unavailable, ensure the CLI is still waiting and start a new login instead of reusing an old authorization URL.
 
-The authenticated state in `quyan status` only indicates locally stored account credentials; it does not check expiry or revocation. Use `quyan account` to check actual server access. That command reads profile, balance, and usage together, so insufficient permission for any part can also cause failure. Account requests currently do not refresh using a refresh token or fall back to AccessKey after OAuth failure. Sign in again when credentials expire.
+The authenticated state in `quyan status` only indicates locally stored account credentials; it does not check expiry or revocation. Use `quyan account` to check actual server access. That command reads profile, balance, and usage together, so insufficient permission for any part can also cause failure. Browser OAuth and QR JWT credentials use their corresponding renewal interfaces when a refresh token is available; they retain their existing server lifetimes.
 
 ## Use the interactive console
 
@@ -164,7 +185,9 @@ Reading, updating, clearing, and viewing usage require their respective product 
 
 ## Sign out, reset, and troubleshoot
 
-Both `quyan logout` and `quyan config reset` clear stored account, Relay, and product credentials from the local keychain and remove the current configuration file. Subsequent use falls back to default addresses. To change deployments, sign out first, then reset all three addresses, sign in, and import credentials. Neither command revokes server keys or OAuth grants, restores AI tool configuration, deletes its backups, or clears logs. Revoke credentials through their respective web management pages.
+`quyan logout` attempts to revoke the current account session and clears local account login credentials. Imported AccessKeys, Relay tokens, product keys, local configuration, and Router profiles are preserved. If remote revocation fails, the CLI reports it even though local account credentials have been cleared; revoke the device from the website if needed.
+
+`quyan config reset` removes the current configuration and all credentials in the shared main keychain record, without server revocation. Subsequent use falls back to default addresses. Router profiles remain separate. When switching deployments, sign out, configure all three addresses, and check or replace imported keys and Router profiles. These commands do not restore AI tool configuration, delete backups, or clear logs. Revoke imported server keys through their respective web management pages.
 
 | Symptom                                                  | What to check                                                                                                                        |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |

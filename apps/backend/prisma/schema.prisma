@@ -55,6 +55,8 @@ model User {
   oauthRefreshTokens           OAuthRefreshToken[]
   authCenterRefreshTokens      AuthCenterRefreshToken[]
   oauthConsents                OAuthConsent[]
+  oauthDeviceAuthorizations    OAuthDeviceAuthorization[]
+  oauthDeviceSessions          OAuthDeviceSession[]
   authCenterConsents           AuthCenterConsent[]
   balanceAccount               BalanceAccount?
   paymentOrders                PaymentOrder[]
@@ -2024,6 +2026,8 @@ model OAuthClient {
   accessTokens       OAuthAccessToken[]
   refreshTokens      OAuthRefreshToken[]
   consents           OAuthConsent[]
+  deviceAuthorizations OAuthDeviceAuthorization[]
+  deviceSessions       OAuthDeviceSession[]
 
   @@index([userId])
   @@index([reviewedByUserId])
@@ -2074,6 +2078,8 @@ model OAuthAccessToken {
   expiresAt     DateTime
   lastUsedAt    DateTime?
   revokedAt     DateTime?
+  deviceSessionId String?
+  deviceSession   OAuthDeviceSession? @relation(fields: [deviceSessionId], references: [id], onDelete: Cascade)
 
   oauthClient OAuthClient @relation(fields: [oauthClientId], references: [id], onDelete: Cascade)
   user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -2095,6 +2101,8 @@ model OAuthRefreshToken {
   expiresAt     DateTime
   lastUsedAt    DateTime?
   revokedAt     DateTime?
+  deviceSessionId String?
+  deviceSession   OAuthDeviceSession? @relation(fields: [deviceSessionId], references: [id], onDelete: Cascade)
 
   oauthClient OAuthClient @relation(fields: [oauthClientId], references: [id], onDelete: Cascade)
   user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -2103,6 +2111,53 @@ model OAuthRefreshToken {
   @@index([userId, expiresAt])
   @@index([status, expiresAt])
   @@map("oauth_refresh_tokens")
+}
+
+model OAuthDeviceAuthorization {
+  id              String      @id @default(cuid())
+  status          Int         @default(1)
+  createTime      DateTime    @default(now())
+  updateTime      DateTime    @updatedAt
+  oauthClientId   String
+  userId          String?
+  deviceCodeHash  String      @unique
+  userCodeHash    String      @unique
+  deviceName      String      @db.VarChar(100)
+  scopes          Json
+  expiresAt       DateTime
+  intervalSeconds Int         @default(5)
+  nextPollAt      DateTime
+  decision        String      @default("pending") @db.VarChar(20)
+  decidedAt       DateTime?
+  consumedAt      DateTime?
+  oauthClient     OAuthClient @relation(fields: [oauthClientId], references: [id], onDelete: Cascade)
+  user            User?       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status, expiresAt])
+  @@map("oauth_device_authorizations")
+}
+
+model OAuthDeviceSession {
+  id            String              @id @default(cuid())
+  status        Int                 @default(1)
+  createTime    DateTime            @default(now())
+  updateTime    DateTime            @updatedAt
+  oauthClientId String
+  userId        String
+  deviceName    String              @db.VarChar(100)
+  scopes        Json
+  grantedAt     DateTime            @default(now())
+  lastUsedAt    DateTime            @default(now())
+  idleExpiresAt DateTime
+  revokedAt     DateTime?
+  oauthClient   OAuthClient         @relation(fields: [oauthClientId], references: [id], onDelete: Cascade)
+  user          User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessTokens  OAuthAccessToken[]
+  refreshTokens OAuthRefreshToken[]
+
+  @@index([userId, status, createTime])
+  @@index([status, idleExpiresAt])
+  @@map("oauth_device_sessions")
 }
 
 model OAuthConsent {
