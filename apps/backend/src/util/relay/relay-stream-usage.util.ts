@@ -97,10 +97,15 @@ export class RelayStreamUsageTracker {
   }
 
   normalized(): TokenBreakdown {
+    // The provider total still includes cache tokens even when fresh input resolves to zero.
+    const totalTokens =
+      this.explicitInputTokens && this.inputTokensIncludeCacheRead
+        ? Math.max(0, this.totalTokenCount - this.cacheReadTokenCount - this.cacheCreationTokenCount)
+        : this.totalTokenCount;
     return normalizeTokenBreakdown(
       this.requestTokenCount,
       this.responseTokenCount,
-      this.totalTokenCount,
+      totalTokens,
       this.explicitInputTokens ? 0 : this.estimatedRequestTokens,
     );
   }

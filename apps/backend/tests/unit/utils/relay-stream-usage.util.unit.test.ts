@@ -2,6 +2,23 @@ import { describe, expect, it } from "vitest";
 import { consumeRelayStreamUsageLine, RelayStreamUsageTracker } from "@/util/relay";
 
 describe("relay-stream-usage util", () => {
+  it.each([0, 20])("keeps fresh input at zero for fully cached input with %s output tokens", (outputTokens) => {
+    const tracker = new RelayStreamUsageTracker(2000, true);
+    tracker.apply({
+      prompt_tokens: 1000,
+      completion_tokens: outputTokens,
+      total_tokens: 1000 + outputTokens,
+      prompt_tokens_details: { cached_tokens: 600 },
+      cache_creation_input_tokens: 400,
+    });
+
+    expect(tracker.normalized()).toMatchObject({
+      requestTokens: 0,
+      responseTokens: outputTokens,
+      totalTokens: outputTokens,
+    });
+  });
+
   it("tracks OpenAI usage and resolves fresh input tokens", () => {
     const tracker = new RelayStreamUsageTracker(20, true);
 
