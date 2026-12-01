@@ -23,6 +23,8 @@ import type {
 import type { ContextLengthMultiplierRule } from "./context-length-multiplier.service";
 
 import { DEFAULT_CACHE_CREATION_MULTIPLIER, DEFAULT_CACHE_READ_MULTIPLIER } from "@/constant/pricing";
+import { extractRelayResponseUsage, type RelayResponseUsage } from "@/util/relay/relay-response-usage.util";
+import { getUpstreamHeaderValue, isRelayJsonContentType } from "./utils/relay-upstream-response.util";
 
 export interface RelayImageForwarderHost {
   buildForwardBodyBuffer: (body: unknown) => Buffer;
@@ -121,6 +123,7 @@ export class RelayImageForwarderService {
     const startTime = Date.now();
     let firstByteTime: number | null = null;
     let responseBytes = 0;
+    let responseUsage: RelayResponseUsage | undefined;
     let clientDisconnected = false;
 
     consumeCompositeAttempt(req);
@@ -262,7 +265,7 @@ export class RelayImageForwarderService {
     req.once("aborted", clientCloseHandler);
     res.once("close", clientCloseHandler);
     try {
-      // Validate the complete bounded image before committing success; no JSON decode/copy is needed.
+      // Keep the bounded response intact while extracting only its small usage metadata.
       const body = await host.readStreamBodyLimited(responseStream, responseLimit, () => {
         if (firstByteTime === null) firstByteTime = Date.now();
       });
@@ -272,6 +275,8 @@ export class RelayImageForwarderService {
           messageKey: "relay.imageUpstreamTooLarge",
         });
       if (clientDisconnected) return { handled: true, success: false, retryable: false, clientDisconnected: true };
+      if (isRelayJsonContentType(getUpstreamHeaderValue(upstreamHeaders, "content-type")))
+        responseUsage = extractRelayResponseUsage(body.buffer);
       res.writeHead(statusCode, host.withRequestIdHeader(req, host.sanitizeResponseHeaders(upstreamHeaders)));
       await pipeline(Readable.from([body.buffer]), res);
     } finally {
@@ -285,6 +290,7 @@ export class RelayImageForwarderService {
         req,
         convertedBody,
         responseBytes,
+        responseUsage,
         statusCode,
         startTime,
         firstByteTime,

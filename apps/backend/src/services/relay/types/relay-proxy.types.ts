@@ -4,6 +4,7 @@ import type { ModelPricingDto } from "@/api/dto/relay/model-pricing.dto";
 import type { RelayRequestFormat } from "@/util/relay";
 import type { RelayConvertibleRequestFormat } from "@quyan/shared";
 import type { RelayResolvedChannelCandidate } from "../relay-pool-resolver.service";
+import type { RelayResponseUsage } from "@/util/relay/relay-response-usage.util";
 
 export interface RelayRequestLike {
   res?: import("express").Response;
@@ -153,6 +154,7 @@ export interface RelayImageUsageParams extends RelayChannelExecutionContext {
   req: RelayRequestLike;
   convertedBody: unknown;
   responseBytes: number;
+  responseUsage?: RelayResponseUsage;
   statusCode: number;
   startTime: number;
   firstByteTime: number | null;

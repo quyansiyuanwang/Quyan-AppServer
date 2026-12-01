@@ -165,7 +165,7 @@ const createService = () => {
     businessLogService as any,
     relayPoolResolver as any,
     undefined,
-    undefined,
+    { withRead: vi.fn(async (_channelId: string, action: () => Promise<unknown>) => action()) } as any,
     configService as any,
     undefined,
     contentSafetyService as any,
@@ -204,11 +204,307 @@ const createMultipartImageRequest = (body: Buffer) => {
   return req;
 };
 
+const createResponseCapture = () => {
+  const chunks: Buffer[] = [];
+  const res = new Writable({
+    write(chunk, _encoding, callback) {
+      chunks.push(Buffer.from(chunk));
+      callback();
+    },
+  }) as any;
+  res.headersSent = false;
+  res.writeHead = vi.fn((statusCode: number, headers: Record<string, unknown>) => {
+    res.headersSent = true;
+    res.statusCode = statusCode;
+    res.headers = headers;
+    return res;
+  });
+  return { res, chunks };
+};
+
+// Synthetic fixture with the token counts from the reported multimodal billing regression.
+const multimodalUsage = {
+  prompt_tokens: 40665,
+  completion_tokens: 2053,
+  total_tokens: 42718,
+  prompt_tokens_details: { cached_tokens: 38016, image_tokens: 405 },
+};
+
 describe("RelayProxyService image runtime", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     axiosMock.mockReset();
   });
+
+  it("settles actual cached usage for successive requests containing historical tool images", async () => {
+    const relayToken = createRelayToken();
+    relayToken.channel.inputTokensIncludeCacheRead = true;
+    relayToken.channel.multiplier = 0.06;
+    const { service, usageChargeService, modelPricingService } = createService();
+    modelPricingService.getModelPricing.mockResolvedValue([
+      {
+        model: "Image channel pricing",
+        provider: "gpt-image-1",
+        pricingType: "token-based",
+        inputPrice: 105,
+        outputPrice: 420,
+        cacheCreationMultiplier: 1.25,
+        cacheReadMultiplier: 0.02,
+        supportedFormats: "openai",
+      },
+    ]);
+    const messages: any[] = [
+      { role: "system", content: "Keep this test prefix stable." },
+      { role: "user", content: "Inspect the rendered region." },
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [{ id: "render-fixture", type: "function", function: { name: "render", arguments: "{}" } }],
+      },
+      {
+        role: "tool",
+        tool_call_id: "render-fixture",
+        content: [
+          { type: "text", text: "Rendered region" },
+          { type: "image_url", image_url: { url: "data:image/png;base64,aW1hZ2U=" } },
+          { type: "image_url", image_url: { url: "https://images.example.com/region.png" } },
+        ],
+      },
+    ];
+
+    for (let index = 0; index < 2; index++) {
+      const req = createMultipartImageRequest(Buffer.alloc(0));
+      req.path = "/relay/proxy/v1/chat/completions";
+      req.originalUrl = req.path;
+      req.headers = { "content-type": "application/json" };
+      req.body = { model: "gpt-image-1", messages: structuredClone(messages) };
+      const { res, chunks } = createResponseCapture();
+      const upstreamBody = Buffer.from(
+        JSON.stringify({ choices: [{ message: { content: "Fixture response" } }], usage: multimodalUsage }),
+      );
+      axiosMock.mockResolvedValueOnce({
+        status: 200,
+        headers: { "content-type": "application/json" },
+        data: Readable.from([upstreamBody.subarray(0, 25), upstreamBody.subarray(25)]),
+      });
+
+      await service.forwardRequest(relayToken, req, res);
+
+      expect(Buffer.concat(chunks)).toEqual(upstreamBody);
+      expect(usageChargeService.chargeUsage).toHaveBeenNthCalledWith(
+        index + 1,
+        expect.objectContaining({
+          requestTokens: 2649,
+          responseTokens: 2053,
+          totalTokens: 4702,
+          cacheReadTokens: 38016,
+          cacheCreationTokens: 0,
+          contextTokens: 40665,
+          cost: 0.0733,
+        }),
+      );
+      const forwarded = axiosMock.mock.calls[index]![0] as unknown as { data: Buffer };
+      expect(JSON.parse(forwarded.data.toString()).messages).toEqual(messages);
+      messages.push({ role: "assistant", content: "Fixture response" }, { role: "user", content: "Continue." });
+    }
+    expect(usageChargeService.chargeUsage).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    {
+      name: "legacy cache fields",
+      format: "openai-chat-completions",
+      response: { usage: { prompt_tokens: 1000, completion_tokens: 20, prompt_cache_hit_tokens: 300 } },
+      inputIncludesCache: true,
+      input: 700,
+      cacheRead: 300,
+      cacheCreation: 0,
+    },
+    {
+      name: "duplicate cache aliases",
+      format: "openai-chat-completions",
+      response: {
+        usage: {
+          prompt_tokens: 1000,
+          completion_tokens: 20,
+          prompt_cache_hit_tokens: 300,
+          prompt_tokens_details: { cached_tokens: 300 },
+          cache_creation_input_tokens: 100,
+        },
+      },
+      inputIncludesCache: true,
+      input: 600,
+      cacheRead: 300,
+      cacheCreation: 100,
+    },
+    {
+      name: "Responses input details",
+      format: "openai-responses",
+      response: { usage: { input_tokens: 1000, output_tokens: 20, input_tokens_details: { cached_tokens: 300 } } },
+      inputIncludesCache: true,
+      input: 700,
+      cacheRead: 300,
+      cacheCreation: 0,
+    },
+    {
+      name: "Anthropic cache-exclusive input",
+      format: "anthropic",
+      response: {
+        usage: { input_tokens: 700, output_tokens: 20, cache_read_input_tokens: 300, cache_creation_input_tokens: 100 },
+      },
+      inputIncludesCache: false,
+      input: 700,
+      cacheRead: 300,
+      cacheCreation: 100,
+    },
+    {
+      name: "Gemini usage metadata",
+      format: "gemini",
+      response: { usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 20, cachedContentTokenCount: 300 } },
+      inputIncludesCache: true,
+      input: 700,
+      cacheRead: 300,
+      cacheCreation: 0,
+    },
+    {
+      name: "fully cached input",
+      format: "openai-chat-completions",
+      response: {
+        usage: { prompt_tokens: 1000, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 1000 } },
+      },
+      inputIncludesCache: true,
+      input: 0,
+      cacheRead: 1000,
+      cacheCreation: 0,
+    },
+    {
+      name: "explicit cache miss",
+      format: "openai-chat-completions",
+      response: { usage: { prompt_tokens: 1000, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 0 } } },
+      inputIncludesCache: true,
+      input: 1000,
+      cacheRead: 0,
+      cacheCreation: 0,
+    },
+    {
+      name: "explicit zero usage",
+      format: "openai-chat-completions",
+      response: { usage: { prompt_tokens: 0, completion_tokens: 0, prompt_tokens_details: { cached_tokens: 0 } } },
+      inputIncludesCache: true,
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheCreation: 0,
+    },
+  ])("settles $name from a multimodal response", async (testCase) => {
+    const relayToken = createRelayToken();
+    relayToken.channel.inputTokensIncludeCacheRead = testCase.inputIncludesCache;
+    relayToken.channel.allowedFormats = testCase.format;
+    relayToken.channel.anthropicUpstreamUrl = "https://primary.example.com";
+    relayToken.channel.anthropicUpstreamApiKey = "anthropic-fixture-key";
+    relayToken.channel.geminiUpstreamUrl = "https://primary.example.com";
+    relayToken.channel.geminiUpstreamApiKey = "gemini-fixture-key";
+    const { service, usageChargeService, modelPricingService } = createService();
+    const [pricing] = await modelPricingService.getModelPricing();
+    modelPricingService.getModelPricing.mockResolvedValue([{ ...pricing!, supportedFormats: testCase.format }]);
+    const req = createMultipartImageRequest(Buffer.alloc(0));
+    req.headers = { "content-type": "application/json" };
+    req.body = {
+      model: "gpt-image-1",
+      messages: [
+        { role: "user", content: [{ type: "image_url", image_url: { url: "https://images.example.com/a.png" } }] },
+      ],
+    };
+    req.path = "/relay/proxy/v1/chat/completions";
+    if (testCase.format === "openai-responses") {
+      req.path = "/relay/proxy/v1/responses";
+      req.body = {
+        model: "gpt-image-1",
+        input: [{ type: "input_image", image_url: "https://images.example.com/a.png" }],
+      };
+    } else if (testCase.format === "anthropic") {
+      req.path = "/relay/proxy/v1/messages";
+      req.body.messages[0].content = [
+        { type: "image", source: { type: "base64", media_type: "image/png", data: "aW1hZ2U=" } },
+      ];
+    } else if (testCase.format === "gemini") {
+      req.path = "/relay/proxy/v1beta/models/gpt-image-1:generateContent";
+      req.body = { contents: [{ role: "user", parts: [{ inlineData: { mimeType: "image/png", data: "aW1hZ2U=" } }] }] };
+    }
+    req.originalUrl = req.path;
+    const { res, chunks } = createResponseCapture();
+    const upstreamBody = Buffer.from(JSON.stringify(testCase.response));
+    axiosMock.mockResolvedValueOnce({
+      status: 200,
+      headers: { "content-type": "application/json; charset=utf-8" },
+      data: Readable.from([upstreamBody]),
+    });
+
+    await service.forwardRequest(relayToken, req, res);
+
+    const outputTokens = testCase.output ?? 20;
+    expect(Buffer.concat(chunks)).toEqual(upstreamBody);
+    expect(usageChargeService.chargeUsage).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        requestTokens: testCase.input,
+        responseTokens: outputTokens,
+        totalTokens: testCase.input + outputTokens,
+        cacheReadTokens: testCase.cacheRead,
+        cacheCreationTokens: testCase.cacheCreation,
+        contextTokens: testCase.input + testCase.cacheRead + testCase.cacheCreation,
+      }),
+    );
+  });
+
+  it.each([undefined, {}, { prompt_tokens: "invalid", completion_tokens: null }])(
+    "estimates usage when the image response has no usable statistics (%j)",
+    async (usage) => {
+      const req = createMultipartImageRequest(Buffer.from("synthetic multipart image fixture"));
+      const { res, chunks } = createResponseCapture();
+      const { service, usageChargeService } = createService();
+      const upstreamBody = Buffer.from(JSON.stringify({ data: [{ b64_json: "aW1hZ2U=" }], usage }));
+      axiosMock.mockResolvedValueOnce({
+        status: 200,
+        headers: { "content-type": "application/json" },
+        data: Readable.from([upstreamBody]),
+      });
+
+      await (service as any).forwardImageRequest({
+        relayToken: createRelayToken(),
+        req,
+        res,
+        upstreamUrl: "https://primary.example.com/v1/images/edits",
+        headers: req.headers,
+        convertedBody: req.body,
+        selectedModelName: "Image channel pricing",
+        selectedModelId: "gpt-image-1",
+        selectedRateConfig: { input: 0.001, output: 0.002 },
+        globalMultiplier: 1,
+        relayGlobalMultiplier: 1,
+        channelMultiplier: 1,
+        executionChannelId: "channel-primary",
+        displayChannelId: "channel-primary",
+        displayChannelName: "Primary",
+        channelId: "channel-primary",
+        monthlyPassCoverageAt: new Date(),
+        timeoutMs: 30000,
+        maxBodyBytes: 1024,
+        allowRetryBeforeResponse: false,
+        retryStatusCodes: [],
+        inputTokensIncludeCacheRead: true,
+      });
+
+      expect(Buffer.concat(chunks)).toEqual(upstreamBody);
+      expect(usageChargeService.chargeUsage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          requestTokens: Math.ceil(req.body.length / 4),
+          responseTokens: Math.ceil(upstreamBody.length / 4),
+          cacheReadTokens: 0,
+          cacheCreationTokens: 0,
+        }),
+      );
+    },
+  );
 
   it("normalizes multiple legacy image fields and preserves multipart file data", async () => {
     const relayToken = createRelayToken();
@@ -261,7 +557,12 @@ describe("RelayProxyService image runtime", () => {
     });
 
     const { service, usageChargeService, relayTokenRepo } = createService();
-    const upstreamBody = Buffer.from(JSON.stringify({ data: [{ b64_json: "abc123" }] }));
+    const upstreamBody = Buffer.from(
+      JSON.stringify({
+        data: [{ b64_json: "abc123" }],
+        usage: { input_tokens: 120, output_tokens: 30, total_tokens: 150, input_tokens_details: { cached_tokens: 80 } },
+      }),
+    );
 
     axiosMock.mockResolvedValueOnce({
       status: 200,
@@ -310,6 +611,10 @@ describe("RelayProxyService image runtime", () => {
         modelId: "gpt-image-1",
         modelName: "Image channel pricing",
         isStreaming: false,
+        requestTokens: 120,
+        responseTokens: 30,
+        totalTokens: 150,
+        cacheReadTokens: 80,
       }),
     );
     expect(relayTokenRepo.updateChannelConfigUsage).toHaveBeenCalledWith({

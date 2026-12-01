@@ -173,7 +173,11 @@ import type {
 } from "./types/relay-proxy.types";
 import { RelayChannelAttemptService } from "./relay-channel-attempt.service";
 import { RelayUsageBillingService } from "./relay-usage-billing.service";
-import type { RelayImageForwardParams, RelayStreamForwardParams } from "./types/relay-proxy.types";
+import type {
+  RelayImageForwardParams,
+  RelayImageUsageParams,
+  RelayStreamForwardParams,
+} from "./types/relay-proxy.types";
 import {
   buildRelayForwardBody,
   buildRelayUpstreamPath,
@@ -2421,6 +2425,7 @@ export class RelayProxyService {
     req: any;
     convertedBody: any;
     responseBytes: number;
+    responseUsage?: RelayImageUsageParams["responseUsage"];
     statusCode: number;
     startTime: number;
     firstByteTime: number | null;
@@ -2445,6 +2450,7 @@ export class RelayProxyService {
       req,
       convertedBody,
       responseBytes,
+      responseUsage,
       statusCode,
       startTime,
       firstByteTime,
@@ -2479,9 +2485,14 @@ export class RelayProxyService {
 
     const tokenBreakdown = this.calculateTokens(
       convertedBody,
-      { __relayForwardedResponseByteLength: responseBytes },
+      { ...responseUsage, __relayForwardedResponseByteLength: responseBytes },
       inputTokensIncludeCacheRead,
     );
+    logger.debug("Image request token usage", {
+      requestId: this.getLogicalRequestId(req),
+      upstreamUsageAvailable: Boolean(responseUsage?.usage || responseUsage?.usageMetadata),
+      ...tokenBreakdown,
+    });
     const contextMatch = this.resolveContextMultiplier(
       params.contextLengthMultipliers,
       tokenBreakdown.requestTokens,
@@ -4551,11 +4562,12 @@ export class RelayProxyService {
 
     if (resBody?.usage && typeof resBody.usage === "object") {
       const usage = extractTokenUsageMetrics(resBody.usage);
-      const hasUsageTokens = usage.totalTokens > 0 || usage.inputTokens > 0 || usage.outputTokens > 0;
+      const hasExplicitInputTokens =
+        hasTokenValue(resBody.usage.prompt_tokens) || hasTokenValue(resBody.usage.input_tokens);
+      const hasUsageTokens =
+        hasExplicitInputTokens || usage.totalTokens > 0 || usage.inputTokens > 0 || usage.outputTokens > 0;
 
       if (hasUsageTokens) {
-        const hasExplicitInputTokens =
-          hasTokenValue(resBody.usage.prompt_tokens) || hasTokenValue(resBody.usage.input_tokens);
         // Process requestTokens to always represent billing-ready value
         const processedInputTokens = resolveFreshInputTokens(
           usage.inputTokens,
@@ -4567,7 +4579,7 @@ export class RelayProxyService {
         const resolvedTokens = normalizeTokenBreakdown(
           processedInputTokens,
           usage.outputTokens,
-          usage.totalTokens,
+          processedInputTokens + usage.outputTokens,
           hasExplicitInputTokens ? 0 : requestTokens,
         );
 
@@ -4584,9 +4596,10 @@ export class RelayProxyService {
     // Gemini format: usageMetadata uses the same cache-inclusive input semantics.
     if (resBody?.usageMetadata && typeof resBody.usageMetadata === "object") {
       const usage = extractTokenUsageMetrics(resBody.usageMetadata);
-      const hasUsageTokens = usage.totalTokens > 0 || usage.inputTokens > 0 || usage.outputTokens > 0;
+      const hasExplicitInputTokens = hasTokenValue(resBody.usageMetadata.promptTokenCount);
+      const hasUsageTokens =
+        hasExplicitInputTokens || usage.totalTokens > 0 || usage.inputTokens > 0 || usage.outputTokens > 0;
       if (hasUsageTokens) {
-        const hasExplicitInputTokens = hasTokenValue(resBody.usageMetadata.promptTokenCount);
         const processedInputTokens = resolveFreshInputTokens(
           usage.inputTokens,
           usage.cacheReadTokens,
@@ -4596,7 +4609,7 @@ export class RelayProxyService {
         const normalizedGeminiTokens = normalizeTokenBreakdown(
           processedInputTokens,
           usage.outputTokens,
-          usage.totalTokens,
+          processedInputTokens + usage.outputTokens,
           hasExplicitInputTokens ? 0 : requestTokens,
         );
 

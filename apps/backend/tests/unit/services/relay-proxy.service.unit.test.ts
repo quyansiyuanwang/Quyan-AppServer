@@ -3011,6 +3011,36 @@ describe("RelayProxyService failover", () => {
     });
   });
 
+  it.each([0, 20])("preserves zero fresh input for fully cached usage with %s output tokens", (outputTokens) => {
+    const { service } = createService();
+    for (const response of [
+      {
+        usage: {
+          prompt_tokens: 1000,
+          completion_tokens: outputTokens,
+          total_tokens: 1000 + outputTokens,
+          prompt_tokens_details: { cached_tokens: 1000 },
+        },
+      },
+      {
+        usageMetadata: {
+          promptTokenCount: 1000,
+          candidatesTokenCount: outputTokens,
+          totalTokenCount: 1000 + outputTokens,
+          cachedContentTokenCount: 1000,
+        },
+      },
+    ]) {
+      expect(service.calculateTokens({ prompt: "Synthetic fixture" }, response, true)).toEqual({
+        requestTokens: 0,
+        responseTokens: outputTokens,
+        totalTokens: outputTokens,
+        cacheCreationTokens: 0,
+        cacheReadTokens: 1000,
+      });
+    }
+  });
+
   it("subtracts Gemini cached content tokens from cache-inclusive prompt tokens", () => {
     const { service } = createService();
 
