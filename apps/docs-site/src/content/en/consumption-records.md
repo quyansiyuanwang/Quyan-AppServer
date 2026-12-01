@@ -38,6 +38,12 @@ Use Clear filters to clear the type, token, channel, model, and date conditions;
 
 The list supports table and chart views. Expand a record to inspect available model, token, billing, channel, and request-ID details. The visible fields depend on the request type and billing data captured at that time.
 
+### Reconcile tokens and caching
+
+Token-based relay requests prioritize valid usage returned by the upstream, including non-streaming requests containing images. When valid usage is unavailable, the platform may estimate tokens from request and response lengths.
+
+The upstream input total may include cache-read and cache-creation tokens. Depending on the channel configuration, ordinary input tokens in consumption details exclude those included cache portions, which are charged separately at their respective multipliers. Ordinary input can therefore differ from the response's input total and can be zero when all input is cached. Reconcile charges using input, output, caching, and the applicable rates and multipliers. Per-request models use their fixed-price billing rules instead.
+
 ### Reconcile monthly pass coverage
 
 One relay API request can produce both a monthly pass coverage record and an API usage record. The coverage record describes the covered portion without deducting balance; the API usage record describes the balance charge for the uncovered portion. A fully covered request may have only a coverage record, while a request with no applicable pass is charged to balance.

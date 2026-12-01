@@ -3,6 +3,38 @@ import type en from './en'
 import type { DeepStringify } from '@/types/common'
 
 const zhCN = {
+  deviceLogin: {
+    title: '设备登录',
+    safety: '仅批准你在自己设备上发起的登录。',
+    code: '一次性验证码',
+    continue: '继续',
+    matchCode: '批准前，请核对这里的验证码与你设备上显示的一致。',
+    scopes: '请求的权限',
+    approve: '批准设备',
+    deny: '拒绝',
+    approved: '设备已授权',
+    denied: '已拒绝授权',
+    returnToCli: '请返回终端，你可以关闭此页面。',
+    expiresAt: '到期时间',
+    expired: '已过期',
+    failed: '请求失败，请检查验证码或重新发起登录。',
+    changeCode: '使用其他验证码',
+    devices: '已登录设备',
+    sessionsDescription:
+      '管理 CLI 设备会话，与 2FA 可信设备分开。设备会话在 180 天未续期后过期，撤销会立即终止访问。',
+    refresh: '刷新',
+    empty: '暂无设备会话',
+    device: '设备',
+    client: '应用',
+    lastUsed: '最近活动',
+    grantedAt: '授权时间',
+    status: '状态',
+    revoked: '已撤销',
+    active: '有效',
+    revoke: '撤销',
+    revokeConfirm: '撤销 {device}？这会立即退出该设备。',
+  },
+
   alipay: {
     title: '支付宝充值',
     management: '支付宝订单与退款',

@@ -191,6 +191,8 @@ const en = {
     loginRequired: "Authentication required",
   },
   oauth: {
+    deviceAuthorizationInvalid: "This device code is invalid, expired or already used. Start sign-in again.",
+    deviceSessionNotFound: "Device session not found",
     unknownScope: "Unknown OAuth scope: {{scopes}}",
     ungrantableScope: "You cannot grant OAuth scopes you do not have: {{scopes}}",
     clientNotFound: "{{client}} client not found",

@@ -18,6 +18,7 @@ fn main() {
     // are not used by the management CLI, so omit only those media entries
     // from the generated view while keeping the source Swagger unchanged.
     let account_paths = generate_account_routes(&raw);
+    generate_auth_constants(&manifest_dir);
     normalize_media_types(&mut raw);
     normalize_free_form_schemas(&mut raw);
     retain_cli_paths(&mut raw, &account_paths);
@@ -40,6 +41,11 @@ fn retain_cli_paths(value: &mut serde_json::Value, account_paths: &[String]) {
         return;
     };
     let prefixes = [
+        "/v1/oauth/device/authorization",
+        "/v1/oauth/token",
+        "/v1/oauth/revoke",
+        "/v1/auth/refresh",
+        "/v1/auth/logout",
         "/v1/relay/tokens",
         "/v1/relay/tokens/{id}",
         "/v1/relay/tokens/{id}/usage",
@@ -54,6 +60,26 @@ fn retain_cli_paths(value: &mut serde_json::Value, account_paths: &[String]) {
     paths.retain(|path, _| {
         account_paths.contains(path) || prefixes.iter().any(|prefix| path == prefix)
     });
+}
+
+fn generate_auth_constants(manifest: &std::path::Path) {
+    let source = manifest.join("../../packages/shared/src/custom-code.ts");
+    println!("cargo:rerun-if-changed={}", source.display());
+    let text = fs::read_to_string(source).expect("shared CustomCode source");
+    let code: i64 = text
+        .lines()
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix("TOKEN_EXPIRED = ")
+                .and_then(|s| s.split(',').next())
+                .and_then(|s| s.parse().ok())
+        })
+        .expect("shared TOKEN_EXPIRED code");
+    fs::write(
+        PathBuf::from(env::var("OUT_DIR").unwrap()).join("auth_constants.rs"),
+        format!("pub const TOKEN_EXPIRED_CODE: i64 = {code};\n"),
+    )
+    .expect("write auth constants");
 }
 
 fn normalize_media_types(value: &mut serde_json::Value) {

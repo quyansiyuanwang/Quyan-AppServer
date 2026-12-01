@@ -123,6 +123,25 @@ describe("LogService", () => {
       expect(mockRepo.createMany).not.toHaveBeenCalled();
     });
 
+    it("redacts device credentials and complete verification links in requests and responses", async () => {
+      mockReq.originalUrl = "/v1/oauth/device/preview";
+      mockReq.body = { user_code: "fixture-private-code", userCode: "fixture-private-code" };
+      await logService.logRequest(mockReq as Request, mockRes as Response, {
+        device_code: "fixture-private-device",
+        access_token: "fixture-private-access",
+        refresh_token: "fixture-private-refresh",
+        verification_uri_complete: "https://identity.example.test/oauth/device?user_code=fixture-private-code",
+        nested: { userCode: "fixture-private-code" },
+        interval: 5,
+      });
+      await logService.flushNow();
+      expect(JSON.stringify(vi.mocked(mockRepo.create).mock.calls)).not.toContain("fixture-private");
+      expect(vi.mocked(mockRepo.create).mock.calls[0][0].response).toMatchObject({
+        interval: 5,
+        device_code: "***FILTERED***",
+      });
+    });
+
     it("should skip relay proxy paths with success status", async () => {
       mockReq.originalUrl = "/relay/proxy/test";
       mockRes.statusCode = 200;

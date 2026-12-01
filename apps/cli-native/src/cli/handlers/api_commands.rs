@@ -25,7 +25,7 @@ pub async fn handle_relay_command(
             super::super::RelayTokenCommand::List => relay::tokens(api).await?,
             super::super::RelayTokenCommand::Use { id } => {
                 let credentials = relay::credentials_with_token(api, &id).await?;
-                crate::core::credentials::save(&credentials)?;
+                crate::core::session::save_relay(&credentials).await?;
                 serde_json::json!({"selected":true,"id":id,"credentialStorage":"system-keychain"})
             }
             super::super::RelayTokenCommand::Create(args) => {

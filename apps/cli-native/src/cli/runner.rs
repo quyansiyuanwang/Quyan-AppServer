@@ -101,10 +101,10 @@ pub async fn run() -> Result<()> {
             Command::Credential {
                 command: CredentialCommand::Import { stdin: _ },
             } => {
-                return handlers::handle_credential_import(args.json);
+                return handlers::handle_credential_import(args.json).await;
             }
             Command::Logout => {
-                return handlers::handle_logout(args.json);
+                return handlers::handle_logout(&cfg.api_base_url, args.json).await;
             }
             Command::Status => {
                 return handlers::print_value(
@@ -113,7 +113,7 @@ pub async fn run() -> Result<()> {
                 );
             }
             Command::Config { command } => {
-                return handlers::handle_config(command, &mut cfg, &creds, args.json);
+                return handlers::handle_config(command, &mut cfg, &creds, args.json).await;
             }
             Command::Update { check } => {
                 return handlers::handle_update(check, args.json).await;

@@ -5,8 +5,22 @@ use serde::{Deserialize, Serialize};
 const SERVICE: &str = "quyan";
 const USERNAME: &str = "default";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthType {
+    OAuth,
+    Device,
+    Jwt,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Credentials {
+    #[serde(default)]
+    pub auth_type: Option<AuthType>,
+    #[serde(default)]
+    pub server_origin: Option<String>,
+    #[serde(default)]
+    pub expires_at: Option<i64>,
     pub access_token: Option<String>,
     pub refresh_token: Option<String>,
     pub access_key: Option<String>,
@@ -16,6 +30,43 @@ pub struct Credentials {
     pub product_key: Option<String>,
     pub replay_session_id: Option<String>,
     pub replay_signing_key: Option<String>,
+}
+
+impl Credentials {
+    pub fn replace_account(&mut self, account: &Credentials) {
+        self.access_token = account.access_token.clone();
+        self.refresh_token = account.refresh_token.clone();
+        self.auth_type = account.auth_type;
+        self.server_origin = account.server_origin.clone();
+        self.expires_at = account.expires_at;
+        self.replay_session_id = None;
+        self.replay_signing_key = None;
+    }
+    pub fn clear_account(&mut self) {
+        self.replace_account(&Self::default());
+    }
+    pub fn is_oauth(&self) -> bool {
+        matches!(self.auth_type, Some(AuthType::OAuth | AuthType::Device))
+            || (self.auth_type.is_none()
+                && self
+                    .access_token
+                    .as_deref()
+                    .is_some_and(|s| s.starts_with("oat_")))
+    }
+}
+
+pub trait CredentialStore: Send + Sync {
+    fn load(&self) -> Result<Credentials>;
+    fn save(&self, value: &Credentials) -> Result<()>;
+}
+pub struct SystemCredentialStore;
+impl CredentialStore for SystemCredentialStore {
+    fn load(&self) -> Result<Credentials> {
+        load()
+    }
+    fn save(&self, value: &Credentials) -> Result<()> {
+        save(value)
+    }
 }
 
 pub fn load() -> Result<Credentials> {

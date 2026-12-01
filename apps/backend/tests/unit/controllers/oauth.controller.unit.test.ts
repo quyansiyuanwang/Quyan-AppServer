@@ -5,6 +5,7 @@ import { OAuthAuthorizationService, OAuthProtocolError } from "../../../src/serv
 describe("OAuthController token endpoint", () => {
   const oauthServiceMock = {
     exchangeToken: vi.fn(),
+    revokeToken: vi.fn(),
   };
 
   beforeEach(() => {
@@ -37,5 +38,16 @@ describe("OAuthController token endpoint", () => {
       error: "invalid_client",
       error_description: "Client authentication failed",
     });
+  });
+  it("keeps revocation protocol failures raw and disables caching", async () => {
+    oauthServiceMock.revokeToken.mockRejectedValue(
+      new OAuthProtocolError(401, "invalid_client", "Client authentication failed"),
+    );
+    const controller = new OAuthController();
+    const request = { res: { locals: {} } } as any;
+    expect(await controller.revoke(request, { token: "fixture-token" })).toMatchObject({ error: "invalid_client" });
+    expect(request.res.locals.skipResponseWrapper).toBe(true);
+    expect(controller.getStatus()).toBe(401);
+    expect(controller.getHeaders()).toMatchObject({ "Cache-Control": "no-store" });
   });
 });

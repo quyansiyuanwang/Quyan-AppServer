@@ -80,6 +80,14 @@ fn labels(theme: &Theme) -> [&str; 7] {
 struct Login {
     started: Instant,
     task: JoinHandle<Result<Credentials>>,
+    progress: tokio::sync::watch::Receiver<Option<DeviceProgress>>,
+}
+#[derive(Clone)]
+struct DeviceProgress {
+    code: String,
+    url: String,
+    complete_url: String,
+    deadline: Instant,
 }
 #[derive(Default)]
 struct Section {
@@ -153,7 +161,7 @@ impl App {
             _ => false,
         }
     }
-    fn open(&mut self, screen: Screen, api: &ApiClient, status: &StatusView<'_>) {
+    fn open(&mut self, screen: Screen, api: &ApiClient, _status: &StatusView<'_>) {
         if screen == Screen::Login && self.busy() {
             self.notice = self
                 .theme
@@ -171,12 +179,19 @@ impl App {
             Screen::Product => self.load_product(api),
             Screen::Login => {
                 let api_base = api.api_base_url.clone();
-                let auth_base = status.auth_base_url.to_string();
+                let (sender, progress) = tokio::sync::watch::channel(None);
                 self.login = Some(Login {
                     started: Instant::now(),
+                    progress,
                     task: tokio::spawn(async move {
-                        let session = auth::begin_browser_login(&api_base, &auth_base).await?;
-                        auth::complete_browser_login(session).await
+                        let session = auth::begin_device_login(&api_base).await?;
+                        let _ = sender.send(Some(DeviceProgress {
+                            code: session.authorization.user_code.clone(),
+                            url: session.authorization.verification_uri.clone(),
+                            complete_url: session.authorization.verification_uri_complete.clone(),
+                            deadline: session.deadline.into_std(),
+                        }));
+                        auth::complete_device_login(session).await
                     }),
                 });
             }
@@ -371,16 +386,35 @@ impl App {
                     self.theme.t("Esc 取消", "Esc cancel"),
                     &self.theme,
                 );
-                ui::text(
-                    frame,
-                    body,
-                    "",
-                    &format!(
-                        "{}  {elapsed}s",
-                        self.theme.t("等待浏览器授权…", "Waiting for browser…")
-                    ),
-                    0,
-                );
+                let progress = self
+                    .login
+                    .as_ref()
+                    .and_then(|login| login.progress.borrow().clone());
+                let message = progress
+                    .map(|device| {
+                        format!(
+                            "{}\n\n{}\n\n{}  {}s\n\n{}",
+                            device.code,
+                            device.url,
+                            self.theme.t("剩余", "Remaining"),
+                            device
+                                .deadline
+                                .saturating_duration_since(Instant::now())
+                                .as_secs(),
+                            self.theme.t(
+                                "Enter 打开浏览器 · Esc 取消",
+                                "Enter opens browser · Esc cancels"
+                            )
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        format!(
+                            "{}  {elapsed}s",
+                            self.theme
+                                .t("正在获取设备验证码…", "Requesting device code…")
+                        )
+                    });
+                ui::text(frame, body, "", &message, 0);
             }
             Screen::Account | Screen::Product | Screen::Diagnostics => {
                 let (title, content) = match self.screen {
@@ -440,6 +474,24 @@ impl App {
                 login.task.abort();
             }
             self.screen = Screen::Home;
+            return None;
+        }
+        if self.screen == Screen::Login && key == KeyCode::Enter {
+            if let Some(progress) = self
+                .login
+                .as_ref()
+                .and_then(|login| login.progress.borrow().clone())
+            {
+                if open::that_detached(&progress.complete_url).is_err() {
+                    self.notice = self
+                        .theme
+                        .t(
+                            "浏览器未打开，请手动访问网址",
+                            "Could not open browser; open the URL manually",
+                        )
+                        .into();
+                }
+            }
             return None;
         }
         if !self.captures() {
