@@ -274,9 +274,39 @@ export const saveRelayProbeConfigurationSchema = z
     expectedTargetUpdatedAt: z.string().datetime().nullable(),
   })
   .strict();
-export const saveRelayChannelProbeAccountBodySchema = z
+const probeAccountNameSchema = z.string().trim().min(1).max(100);
+const probeAccountRevisionSchema = z
+  .string()
+  .regex(/^[a-f0-9]{64}$/)
+  .optional();
+const probeAccountAllowedOriginsSchema = z
+  .array(
+    z
+      .string()
+      .url()
+      .max(1000)
+      .refine((value) => {
+        try {
+          const url = new URL(value);
+          return url.protocol === "https:" && url.origin === value;
+        } catch {
+          return false;
+        }
+      }),
+  )
+  .max(5);
+
+export const probeAccountStaticAccessTokenSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(8000)
+  .regex(/^[^\r\n]+$/);
+const saveRelayProbeLoginAccountSchema = z
   .object({
-    name: z.string().trim().min(1).max(100),
+    credentialSource: z.literal("login").optional(),
+    staticAccessToken: z.never().optional(),
+    name: probeAccountNameSchema,
     loginWorkflow: workflowStepSchema.pick({ method: true, url: true, headers: true, query: true, body: true }).extend({
       url: z.string().trim().max(1000),
     }),
@@ -286,10 +316,7 @@ export const saveRelayChannelProbeAccountBodySchema = z
     fallbackTtlSeconds: z.number().int().min(60).max(86400),
     minLoginIntervalSeconds: z.number().int().min(1).max(86400),
     credentials: credentialMapSchema.optional(),
-    expectedRevision: z
-      .string()
-      .regex(/^[a-f0-9]{64}$/)
-      .optional(),
+    expectedRevision: probeAccountRevisionSchema,
     retainedFields: z
       .array(z.array(z.string().min(1).max(100)).min(1).max(20))
       .max(200)
@@ -321,19 +348,7 @@ export const saveRelayChannelProbeAccountBodySchema = z
       .max(200)
       .optional(),
     refreshTtlSeconds: z.number().int().min(60).max(86400).optional(),
-    sessionAllowedOrigins: z
-      .array(
-        z
-          .string()
-          .url()
-          .max(1000)
-          .refine((value) => {
-            const url = new URL(value);
-            return url.protocol === "https:" && url.origin === value;
-          }),
-      )
-      .max(5)
-      .optional(),
+    sessionAllowedOrigins: probeAccountAllowedOriginsSchema.optional(),
   })
   .superRefine((value, ctx) => {
     const fields = value.sessionFields ?? [];
@@ -369,6 +384,19 @@ export const saveRelayChannelProbeAccountBodySchema = z
     (value) => Boolean(value.expiresPath) === Boolean(value.expiresMode),
     "expiresPath and expiresMode must be configured together",
   );
+const saveRelayProbeStaticAccountSchema = z
+  .object({
+    credentialSource: z.literal("static"),
+    name: probeAccountNameSchema,
+    expectedRevision: probeAccountRevisionSchema,
+    staticAccessToken: probeAccountStaticAccessTokenSchema.optional(),
+    sessionAllowedOrigins: probeAccountAllowedOriginsSchema.min(1),
+  })
+  .strict();
+export const saveRelayChannelProbeAccountBodySchema = z.union([
+  saveRelayProbeLoginAccountSchema,
+  saveRelayProbeStaticAccountSchema,
+]);
 export const relayChannelProbeAccountParamsSchema = z.object({ accountId: z.string().trim().min(1) });
 export const relayChannelProbeAccountsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(10_000).optional(),

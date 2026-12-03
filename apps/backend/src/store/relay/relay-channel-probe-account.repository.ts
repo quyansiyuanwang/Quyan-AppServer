@@ -1,6 +1,13 @@
 import { relayProbeAccountPublicSelect } from "./platform-relay-probe-account-read.repository";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/config/database";
 import { ConflictError } from "@/util/errors";
+
+function configurationChanged() {
+  return new ConflictError("Probe account configuration changed", undefined, {
+    messageKey: "relayChannelProbe.accountConfigurationChanged",
+  });
+}
 
 export class RelayChannelProbeAccountRepository {
   private static instance: RelayChannelProbeAccountRepository;
@@ -44,6 +51,15 @@ export class RelayChannelProbeAccountRepository {
   update(id: string, data: Parameters<typeof prisma.relayChannelProbeAccount.update>[0]["data"]) {
     return prisma.relayChannelProbeAccount.update({ where: { id }, data });
   }
+  async replaceLoginConfiguration(id: string, data: Prisma.RelayChannelProbeAccountUpdateInput) {
+    try {
+      // Old clients may omit a revision for login accounts, but must not overwrite a concurrent source switch.
+      return await prisma.relayChannelProbeAccount.update({ where: { id, credentialSource: "login" }, data });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") throw configurationChanged();
+      throw error;
+    }
+  }
   updateConfiguration(
     id: string,
     data: Parameters<typeof prisma.relayChannelProbeAccount.updateMany>[0]["data"],
@@ -54,10 +70,7 @@ export class RelayChannelProbeAccountRepository {
         where: { id, encryptedCredentials: expectedCiphertext },
         data,
       });
-      if (result.count !== 1)
-        throw new ConflictError("Probe account configuration changed", undefined, {
-          messageKey: "relayChannelProbe.accountConfigurationChanged",
-        });
+      if (result.count !== 1) throw configurationChanged();
       return tx.relayChannelProbeAccount.findUniqueOrThrow({ where: { id } });
     });
   }

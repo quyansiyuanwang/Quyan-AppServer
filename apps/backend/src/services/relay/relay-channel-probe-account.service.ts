@@ -6,7 +6,10 @@ import { assertProbeRunExecution } from "./relay-probe-execution-context";
 import { RELAY_PROBE_ACCOUNT_POLICY } from "./relay-probe-account-policy";
 import { PlatformRelayProbeAccountCreateIamService } from "./platform-relay-probe-account-create-iam.service";
 import { PlatformRelayProbeAccountUpdateIamService } from "./platform-relay-probe-account-update-iam.service";
-import type { ProbeAccountEncryptedConfiguration } from "@/store/relay/platform-relay-probe-account-update.repository";
+import type {
+  EncryptProbeAccountConfiguration,
+  ProbeAccountEncryptedConfiguration,
+} from "@/store/relay/platform-relay-probe-account-update.repository";
 import { configureAIOutboundAgents } from "@/services/infrastructure/ai-http-agent-pool";
 import axios from "axios";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "crypto";
@@ -20,6 +23,7 @@ import { BadRequestError, ConflictError, NotFoundError } from "@/util/errors";
 import { interpolateRequiredProbeVariables, readProbeJsonPath } from "./probe-workflow.util";
 import type {
   SaveRelayChannelProbeAccountRequest,
+  RelayChannelProbeAccountEditorDto,
   RelayChannelProbeWorkflowStepDto,
   RelayProbeAccountExpiryMode,
 } from "@/api/dto/relay/relay-channel-probe.dto";
@@ -35,7 +39,10 @@ import {
   projectProbeLoginForEditor,
   restoreProbeLoginFields,
 } from "./relay-probe-account-editor";
-import { saveRelayChannelProbeAccountBodySchema } from "@/api/schema/relay/relay-channel-probe.schema";
+import {
+  probeAccountStaticAccessTokenSchema,
+  saveRelayChannelProbeAccountBodySchema,
+} from "@/api/schema/relay/relay-channel-probe.schema";
 import {
   extractProbePanelFields,
   probePanelExpiry,
@@ -54,12 +61,20 @@ type AccountError =
   | "accountLoginCooldown"
   | "accountLoginInProgress"
   | "accountLoginFailed"
-  | "accountRefreshFailed";
+  | "accountRefreshFailed"
+  | "accountStaticRefreshUnavailable"
+  | "accountStaticOriginDenied"
+  | "accountStaticFieldUnavailable"
+  | "accountEditConfigurationInvalid";
 const bad = (key: AccountError) =>
   new BadRequestError("Probe account unavailable", undefined, { messageKey: `relayChannelProbe.${key}` });
 
 type Encrypted = { ciphertext: string; iv: string; authTag: string };
 type Session = ProbePanelSession;
+export interface ProbeStaticCredential {
+  staticAccessToken: string;
+  sessionAllowedOrigins: string[];
+}
 
 export class RelayChannelProbeAccountService {
   private static instance: RelayChannelProbeAccountService;
@@ -115,14 +130,16 @@ export class RelayChannelProbeAccountService {
     }
     return undefined;
   }
+  private async hasCachedSession(account: { id: string; credentialSource?: string }) {
+    return account.credentialSource !== "static" && Boolean(await this.readSession(account.id).catch(() => undefined));
+  }
   private dto(account: RelayChannelProbeAccount, cached: boolean) {
     return projectRelayProbeAccount({ ...account, hasCredentials: Boolean(account.encryptedCredentials) }, cached);
   }
   async list(request?: TypedRequest) {
     return PlatformRelayProbeAccountReadIamService.getInstance().list(
       request,
-      async (account) =>
-        projectRelayProbeAccount(account, Boolean(await this.readSession(account.id).catch(() => undefined))),
+      async (account) => projectRelayProbeAccount(account, await this.hasCachedSession(account)),
       () => this.listLegacy(),
     );
   }
@@ -130,7 +147,7 @@ export class RelayChannelProbeAccountService {
     let total = 0;
     const map = async (
       account: import("@/store/relay/platform-relay-probe-account-read.repository").RelayProbeAccountPublicRecord,
-    ) => projectRelayProbeAccount(account, Boolean(await this.readSession(account.id).catch(() => undefined)));
+    ) => projectRelayProbeAccount(account, await this.hasCachedSession(account));
     const items = await PlatformRelayProbeAccountReadIamService.getInstance().list(
       request,
       map,
@@ -152,19 +169,21 @@ export class RelayChannelProbeAccountService {
   }
   private async listLegacy() {
     const accounts = await this.repository.list();
-    return Promise.all(
-      accounts.map(async (account) =>
-        this.dto(account, Boolean(await this.readSession(account.id).catch(() => undefined))),
-      ),
-    );
+    return Promise.all(accounts.map(async (account) => this.dto(account, await this.hasCachedSession(account))));
   }
   async getEditor(id: string, request?: TypedRequest) {
-    const project = (account: RelayChannelProbeAccount) => {
-      const stored = this.decrypt({
-        ciphertext: account.encryptedCredentials,
-        iv: account.credentialIv,
-        authTag: account.credentialAuthTag,
-      }) as ProbePanelSessionConfiguration;
+    const project = (account: RelayChannelProbeAccount): RelayChannelProbeAccountEditorDto => {
+      if (account.credentialSource === "static") {
+        return {
+          account: this.dto(account, false),
+          revision: probeAccountRevision(account),
+          retainedFields: [],
+          credentialNames: [],
+          requiredCredentialNames: [],
+          sessionAllowedOrigins: this.readStaticCredential(account).sessionAllowedOrigins,
+        };
+      }
+      const stored = this.decryptConfiguration(account) as ProbePanelSessionConfiguration;
       const login = projectProbeLoginForEditor(stored.workflow);
       const renewal = stored.refreshWorkflow ? projectProbeLoginForEditor(stored.refreshWorkflow) : undefined;
       return {
@@ -208,20 +227,67 @@ export class RelayChannelProbeAccountService {
       (reservedId) => this.saveLegacy(body, undefined, reservedId),
     );
   }
+  private decryptConfiguration(config: ProbeAccountEncryptedConfiguration) {
+    return this.decrypt({
+      ciphertext: config.encryptedCredentials,
+      iv: config.credentialIv,
+      authTag: config.credentialAuthTag,
+    });
+  }
+  private readStaticCredential(config: ProbeAccountEncryptedConfiguration): ProbeStaticCredential {
+    const stored = this.decryptConfiguration(config) as ProbeStaticCredential | undefined;
+    if (
+      !probeAccountStaticAccessTokenSchema.safeParse(stored?.staticAccessToken).success ||
+      !stored?.sessionAllowedOrigins?.length
+    )
+      throw bad("accountCredentialsRequired");
+    return stored;
+  }
+  private sealConfiguration(configuration: unknown): ProbeAccountEncryptedConfiguration {
+    const encrypted = this.encrypt(configuration);
+    return {
+      encryptedCredentials: encrypted.ciphertext,
+      credentialIv: encrypted.iv,
+      credentialAuthTag: encrypted.authTag,
+    };
+  }
   private encryptConfiguration(
-    body: SaveRelayChannelProbeAccountRequest,
-    previous?: ProbeAccountEncryptedConfiguration,
-  ) {
+    ...[body, previous]: Parameters<EncryptProbeAccountConfiguration>
+  ): ReturnType<EncryptProbeAccountConfiguration> {
+    if (body.expectedRevision && !previous) throw bad("accountCredentialsRequired");
+    if (previous) assertProbeAccountRevision(body.expectedRevision, previous);
+    const switching = previous && (body.credentialSource ?? "login") !== (previous.credentialSource ?? "login");
+    if (previous && (switching || body.credentialSource === "static") && !body.expectedRevision)
+      throw bad("accountEditConfigurationInvalid");
+    if (body.credentialSource === "static") {
+      const parsed = saveRelayChannelProbeAccountBodySchema.safeParse(body);
+      if (!parsed.success || parsed.data.credentialSource !== "static") throw bad("accountEditConfigurationInvalid");
+      const staticAccessToken =
+        parsed.data.staticAccessToken ??
+        (previous?.credentialSource === "static" ? this.readStaticCredential(previous).staticAccessToken : undefined);
+      if (!staticAccessToken) throw bad("accountCredentialsRequired");
+      return {
+        name: body.name,
+        credentialSource: "static",
+        tokenPath: "",
+        expiresMode: null,
+        expiresPath: null,
+        fallbackTtlSeconds: 0,
+        minLoginIntervalSeconds: 0,
+        lastLoginAttemptAt: null,
+        ...this.sealConfiguration({ staticAccessToken, sessionAllowedOrigins: parsed.data.sessionAllowedOrigins }),
+      };
+    }
+    if ((!previous || switching) && !body.credentials) throw bad("accountCredentialsRequired");
     if (
       Object.keys({ ...body.credentials, ...body.credentialUpdates }).some(
         (name) => name === "accountToken" || name.startsWith("account."),
       )
     )
       throw bad("accountReservedVariable");
-    if (body.expectedRevision && !previous) throw bad("accountCredentialsRequired");
-    if (previous) assertProbeAccountRevision(body.expectedRevision, previous);
     const stored =
       previous &&
+      !switching &&
       (!body.credentials ||
         body.retainedFields?.length ||
         body.retainedRefreshFields?.length ||
@@ -273,23 +339,47 @@ export class RelayChannelProbeAccountService {
       throw new BadRequestError("Invalid resolved probe account configuration", undefined, {
         messageKey: "errors.badRequest",
       });
-    const encrypted = this.encrypt(configuration);
     return {
-      encryptedCredentials: encrypted.ciphertext,
-      credentialIv: encrypted.iv,
-      credentialAuthTag: encrypted.authTag,
+      name: body.name,
+      credentialSource: "login",
+      tokenPath: body.tokenPath,
+      expiresPath: body.expiresPath ?? null,
+      expiresMode: body.expiresMode ?? null,
+      fallbackTtlSeconds: body.fallbackTtlSeconds,
+      minLoginIntervalSeconds: body.minLoginIntervalSeconds,
+      ...(switching ? { lastLoginAttemptAt: null } : {}),
+      ...this.sealConfiguration(configuration),
     };
+  }
+  /** The caller holds the account probe lock for the lifetime of this credential snapshot. */
+  async getStaticCredential(id: string): Promise<ProbeStaticCredential | undefined> {
+    await assertProbeRunExecution();
+    const account = await this.assertExists(id);
+    return account.credentialSource === "static" ? this.readStaticCredential(account) : undefined;
+  }
+  assertStaticRequest(credential: ProbeStaticCredential, step: RelayChannelProbeWorkflowStepDto, url: string) {
+    const request = JSON.stringify([step.url, step.query, step.headers, step.body]);
+    if (/\{\{account\.[A-Za-z0-9_.]+\}\}/.test(request)) throw bad("accountStaticFieldUnavailable");
+    // Restrict every step: a later request could otherwise send a secret extracted
+    // from the response of a previous authorized request.
+    let origin: string;
+    try {
+      origin = new URL(url).origin;
+    } catch {
+      throw bad("accountStaticOriginDenied");
+    }
+    if (!credential.sessionAllowedOrigins.includes(origin)) throw bad("accountStaticOriginDenied");
   }
   /** Presence/shape check only. It neither logs in nor exposes decrypted values to callers. */
   async configuredVariableNames(id: string): Promise<string[] | undefined> {
     const account = await this.repository.find(id);
     if (!account) return undefined;
     try {
-      const configuration = this.decrypt({
-        ciphertext: account.encryptedCredentials,
-        iv: account.credentialIv,
-        authTag: account.credentialAuthTag,
-      }) as ProbePanelSessionConfiguration;
+      if (account.credentialSource === "static") {
+        this.readStaticCredential(account);
+        return ["accountToken"];
+      }
+      const configuration = this.decryptConfiguration(account) as ProbePanelSessionConfiguration;
       interpolateRequiredProbeVariables(configuration.workflow, configuration.variables);
       return ["accountToken", ...(configuration.sessionFields ?? []).map((field) => `account.${field.name}`)];
     } catch {
@@ -309,36 +399,12 @@ export class RelayChannelProbeAccountService {
       throw new NotFoundError("Probe account not found", undefined, {
         messageKey: "relayChannelProbe.accountNotFound",
       });
-    if (!existing && !body.credentials) throw bad("accountCredentialsRequired");
-    // The entire login request can contain secrets, so it is always encrypted.
-    const encrypted = this.encryptConfiguration(body, existing ?? undefined);
-    const config = {
-      name: body.name,
-      tokenPath: body.tokenPath,
-      expiresPath: body.expiresPath ?? null,
-      expiresMode: body.expiresMode ?? null,
-      fallbackTtlSeconds: body.fallbackTtlSeconds,
-      minLoginIntervalSeconds: body.minLoginIntervalSeconds,
-    };
+    const config = this.encryptConfiguration(body, existing ?? undefined);
     const account = existing
       ? body.expectedRevision
-        ? await this.repository.updateConfiguration(
-            existing.id,
-            {
-              ...config,
-              ...encrypted,
-            },
-            existing.encryptedCredentials,
-          )
-        : await this.repository.update(existing.id, {
-            ...config,
-            ...encrypted,
-          })
-      : await this.repository.create({
-          ...(reservedId ? { id: reservedId } : {}),
-          ...config,
-          ...encrypted,
-        });
+        ? await this.repository.updateConfiguration(existing.id, config, existing.encryptedCredentials)
+        : await this.repository.replaceLoginConfiguration(existing.id, config)
+      : await this.repository.create({ ...(reservedId ? { id: reservedId } : {}), ...config });
     if (existing) await this.redis.delete(this.cacheKey(account.id));
     return this.dto(account, false);
   }
@@ -383,6 +449,7 @@ export class RelayChannelProbeAccountService {
   }
   private async refreshNative(id: string, guard: ProbeAccountRefreshGuard) {
     await guard.recheck();
+    if ((await this.assertExists(id)).credentialSource === "static") throw bad("accountStaticRefreshUnavailable");
     if (!this.redis.isRedisAvailable()) throw bad("accountBackendUnavailable");
     const previous = await this.redis.get(this.cacheKey(id));
     let published: string | undefined;
@@ -447,6 +514,7 @@ export class RelayChannelProbeAccountService {
       `probe-account:${id}`,
       async () => {
         const account = await this.assertExists(id);
+        if (account.credentialSource === "static") throw bad("accountStaticRefreshUnavailable");
         if (
           account.lastLoginAttemptAt &&
           Date.now() < account.lastLoginAttemptAt.getTime() + account.minLoginIntervalSeconds * 1000
@@ -496,6 +564,7 @@ export class RelayChannelProbeAccountService {
     await assertProbeRunExecution();
     await refresh?.recheck();
     const currentAccount = await this.assertExists(id);
+    if (currentAccount.credentialSource === "static") throw bad("accountStaticRefreshUnavailable");
     if (!refresh) {
       const cached = await this.readSession(id);
       if (cached && (!cached.revision || cached.revision === probeAccountRevision(currentAccount))) return cached.token;

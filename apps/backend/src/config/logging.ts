@@ -5,6 +5,13 @@
 
 import { ApiRoutePath, ApiRoutePathPrefix } from "@/build/route-paths";
 
+/** Credential writes may contain literal tokens anywhere in their request body. */
+export function isProbeAccountCredentialWrite(method: string, pathname: string): boolean {
+  const base = ApiRoutePath.V1RelayChannelProbesAccounts;
+  const path = pathname.toLowerCase().replace(/\/+$/, "");
+  return (method === "POST" && path === base) || (method === "PUT" && path.startsWith(`${base}/`));
+}
+
 export type ApiLoggingPath = ApiRoutePath | ApiRoutePathPrefix;
 
 export type LoggingConfig = {

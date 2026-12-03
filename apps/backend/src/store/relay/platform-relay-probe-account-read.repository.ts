@@ -7,6 +7,7 @@ import { iamAccountDenied } from "../users/iam-account-principal";
 export const relayProbeAccountPublicSelect = {
   id: true,
   name: true,
+  credentialSource: true,
   tokenPath: true,
   expiresPath: true,
   expiresMode: true,

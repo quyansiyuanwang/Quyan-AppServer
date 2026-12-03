@@ -8,6 +8,7 @@ import { getLogger, LogCategory } from "@/util/logger";
 import { extractClientIp } from "@/util/ip-extractor";
 import {
   SENSITIVE_FIELDS,
+  isProbeAccountCredentialWrite,
   IAM_LOG_REDACTED_FIELDS,
   EXCLUDE_RESPONSE_PATHS,
   INTERNAL_LOG_METADATA_KEY,
@@ -296,9 +297,11 @@ export class LogService {
         ApiRoutePathPrefix.V1Chat,
         ApiRoutePathPrefix.V1Support,
       ]);
-      const requestBody = isAIPath
-        ? budgetAuditPayload(req.body, getAIResourceConfig().aiRequestLog.requestBodyBytes).value
-        : req.body;
+      const requestBody = isProbeAccountCredentialWrite(req.method, requestPathname)
+        ? undefined
+        : isAIPath
+          ? budgetAuditPayload(req.body, getAIResourceConfig().aiRequestLog.requestBodyBytes).value
+          : req.body;
       if (isAIPath && responseBody !== undefined)
         responseBody = budgetAuditPayload(responseBody, getAIResourceConfig().aiRequestLog.responseBodyBytes).value;
       const shouldExcludeResponse = this.matchesAnyConfiguredPath(requestPathname, EXCLUDE_RESPONSE_PATHS);

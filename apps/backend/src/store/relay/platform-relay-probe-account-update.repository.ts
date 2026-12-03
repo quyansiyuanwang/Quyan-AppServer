@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { Prisma, type RelayChannelProbeAccount } from "@prisma/client";
 import type { IamPrincipal } from "@quyan/shared";
 import type { SaveRelayChannelProbeAccountRequest } from "@/api/dto/relay/relay-channel-probe.dto";
 import type { PlatformManagementReadSnapshot } from "../system/platform-management-read.store";
@@ -15,8 +15,18 @@ export type ProbeAccountEncryptedConfiguration = {
 };
 export type EncryptProbeAccountConfiguration = (
   input: SaveRelayChannelProbeAccountRequest,
-  previous?: ProbeAccountEncryptedConfiguration,
-) => ProbeAccountEncryptedConfiguration;
+  previous?: ProbeAccountEncryptedConfiguration & Pick<RelayChannelProbeAccount, "credentialSource">,
+) => ProbeAccountEncryptedConfiguration &
+  Pick<
+    RelayChannelProbeAccount,
+    | "name"
+    | "credentialSource"
+    | "tokenPath"
+    | "expiresPath"
+    | "expiresMode"
+    | "fallbackTtlSeconds"
+    | "minLoginIntervalSeconds"
+  > & { lastLoginAttemptAt?: null };
 export interface PlatformRelayProbeAccountUpdateStore {
   update(
     id: string,
@@ -44,7 +54,10 @@ export class PlatformRelayProbeAccountUpdateRepository implements PlatformRelayP
   ) {
     return mutatePlatformRelayProbeAccount(principal, snapshot, recheck, async (tx) => {
       await tx.$queryRaw(Prisma.sql`SELECT id FROM relay_channel_probe_accounts WHERE id = ${id} FOR UPDATE`);
-      const target = await tx.relayChannelProbeAccount.findUnique({ where: { id }, select: { id: true } });
+      const target = await tx.relayChannelProbeAccount.findUnique({
+        where: { id },
+        select: { id: true, credentialSource: true },
+      });
       if (!target)
         throw new NotFoundError("Probe account not found", undefined, {
           messageKey: "relayChannelProbe.accountNotFound",
@@ -53,6 +66,8 @@ export class PlatformRelayProbeAccountUpdateRepository implements PlatformRelayP
       if (!persist) return undefined;
       // Replacement credentials do not require decrypting the previous secret.
       const previous =
+        target.credentialSource === "login" &&
+        input.credentialSource !== "static" &&
         input.credentials &&
         !input.expectedRevision &&
         !input.retainedFields?.length &&
@@ -61,20 +76,17 @@ export class PlatformRelayProbeAccountUpdateRepository implements PlatformRelayP
           ? undefined
           : await tx.relayChannelProbeAccount.findUniqueOrThrow({
               where: { id },
-              select: { encryptedCredentials: true, credentialIv: true, credentialAuthTag: true },
+              select: {
+                credentialSource: true,
+                encryptedCredentials: true,
+                credentialIv: true,
+                credentialAuthTag: true,
+              },
             });
       const encrypted = encrypt(input, previous);
       const account = await tx.relayChannelProbeAccount.update({
         where: { id },
-        data: {
-          name: input.name,
-          tokenPath: input.tokenPath,
-          expiresPath: input.expiresPath ?? null,
-          expiresMode: input.expiresMode ?? null,
-          fallbackTtlSeconds: input.fallbackTtlSeconds,
-          minLoginIntervalSeconds: input.minLoginIntervalSeconds,
-          ...encrypted,
-        },
+        data: encrypted,
         select: relayProbeAccountPublicSelect,
       });
       return { ...account, hasCredentials: Boolean(encrypted.encryptedCredentials) };

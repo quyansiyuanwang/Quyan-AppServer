@@ -106,6 +106,7 @@ describe("platform probe account reads", () => {
     const row = {
       id: "account",
       name: "A",
+      credentialSource: "login" as const,
       tokenPath: "data.token",
       expiresPath: null,
       expiresMode: null,

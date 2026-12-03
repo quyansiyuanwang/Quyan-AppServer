@@ -4,9 +4,19 @@ export function projectRelayProbeAccount(
   account: Omit<RelayProbeAccountPublicRecord, "updateTime">,
   cached: boolean,
 ): RelayChannelProbeAccountDto {
+  if (account.credentialSource === "static") {
+    return {
+      id: account.id,
+      name: account.name,
+      credentialSource: "static",
+      cached: false,
+      hasCredentials: account.hasCredentials,
+    };
+  }
   return {
     id: account.id,
     name: account.name,
+    credentialSource: "login",
     tokenPath: account.tokenPath,
     expiresPath: account.expiresPath ?? undefined,
     expiresMode: (account.expiresMode as RelayProbeAccountExpiryMode | null) ?? undefined,

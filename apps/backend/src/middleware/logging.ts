@@ -7,6 +7,7 @@ import { AIRequestLogService } from "@/services/relay/ai-request-log.service";
 import { AI_REQUEST_LOG_LIMITS, AI_REQUEST_LOG_PREFIX } from "@/constant/ai-request-log";
 import { getAIRequestLogContext } from "@/util/ai-request-log-context";
 import { ApiRoutePathPrefix } from "@/build/route-paths";
+import { isProbeAccountCredentialWrite } from "@/config/logging";
 
 type ResponseChunkEncoding =
   | "ascii"
@@ -362,7 +363,8 @@ export function loggingMiddleware(req: Request, res: Response, next: NextFunctio
     logger.debug(chalk.gray(`RequestSize: ${JSON.stringify(requestSize)}`));
     logger.debug(chalk.gray(`Query: ${JSON.stringify(req.query)}`));
     logger.debug(chalk.gray(`Params: ${JSON.stringify(req.params)}`));
-    logger.debug(chalk.gray(`Body: ${JSON.stringify(summarizeBodyForDevLog(req.body))}`));
+    if (!isProbeAccountCredentialWrite(req.method, getRequestPath(req)))
+      logger.debug(chalk.gray(`Body: ${JSON.stringify(summarizeBodyForDevLog(req.body))}`));
   }
 
   // Use once() instead of on() to automatically remove listener after first fire

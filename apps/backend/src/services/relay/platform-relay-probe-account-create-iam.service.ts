@@ -53,11 +53,11 @@ export class PlatformRelayProbeAccountCreateIamService {
     const parsed = saveRelayChannelProbeAccountBodySchema.safeParse(input);
     if (!parsed.success)
       throw new BadRequestError("Invalid probe account configuration", undefined, { messageKey: "errors.badRequest" });
-    if (!parsed.data.credentials)
+    if (parsed.data.credentialSource === "static" ? !parsed.data.staticAccessToken : !parsed.data.credentials)
       throw new BadRequestError("Probe account credentials required", undefined, {
         messageKey: "relayChannelProbe.accountCredentialsRequired",
       });
-    if (parsed.data.credentials && Object.prototype.hasOwnProperty.call(parsed.data.credentials, "accountToken"))
+    if (parsed.data.credentialSource !== "static" && Object.hasOwn(parsed.data.credentials ?? {}, "accountToken"))
       throw new BadRequestError("Reserved probe account variable", undefined, {
         messageKey: "relayChannelProbe.accountReservedVariable",
       });

@@ -702,6 +702,13 @@ const en = {
     targetProfileRequired: "Save a probe template before configuring this target",
     accountNotFound: "Probe account not found",
     accountCredentialsRequired: "New accounts require login credentials",
+    accountStaticRefreshUnavailable:
+      "Static Access Keys cannot be refreshed. Edit the shared account to replace the key.",
+    accountStaticOriginDenied: "The shared Access Key is not allowed for this balance URL.",
+    accountStaticFieldUnavailable: "A static shared account provides accountToken only.",
+    accountStaticUnauthorized: "The balance endpoint rejected the shared Access Key; replace it in the account pool.",
+    accountStaticBalanceFailed:
+      "The probe failed. Check the balance workflow, the shared Access Key, and its allowed origins.",
     accountReservedVariable: "accountToken is a reserved variable",
     accountSessionConfigurationInvalid:
       "Check session field names, the selected token field and the refresh URL. Retaining saved refresh fields requires the current account revision.",

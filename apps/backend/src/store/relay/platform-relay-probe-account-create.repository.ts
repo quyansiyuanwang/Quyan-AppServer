@@ -38,16 +38,7 @@ export class PlatformRelayProbeAccountCreateRepository implements PlatformRelayP
       if (!persist) return undefined;
       const encrypted = encrypt(input);
       const account = await tx.relayChannelProbeAccount.create({
-        data: {
-          ...encrypted,
-          id,
-          name: input.name,
-          tokenPath: input.tokenPath,
-          expiresPath: input.expiresPath ?? null,
-          expiresMode: input.expiresMode ?? null,
-          fallbackTtlSeconds: input.fallbackTtlSeconds,
-          minLoginIntervalSeconds: input.minLoginIntervalSeconds,
-        },
+        data: { ...encrypted, id },
         select: relayProbeAccountPublicSelect,
       });
       if (account.id !== id) throw iamAccountDenied();

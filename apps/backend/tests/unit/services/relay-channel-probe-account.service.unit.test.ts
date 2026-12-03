@@ -10,6 +10,7 @@ const { repository, redis, login } = vi.hoisted(() => ({
     create: vi.fn(),
     update: vi.fn(),
     updateConfiguration: vi.fn(),
+    replaceLoginConfiguration: vi.fn(),
     delete: vi.fn(),
   },
   redis: {
@@ -126,6 +127,9 @@ describe("shared probe account login", () => {
     repository.update.mockImplementation(
       async (_id: string, data: Record<string, unknown>) => (account = { ...account, ...data }),
     );
+    repository.replaceLoginConfiguration.mockImplementation(
+      async (_id: string, data: Record<string, unknown>) => (account = { ...account, ...data }),
+    );
     repository.updateConfiguration.mockImplementation(
       async (_id: string, data: Record<string, unknown>, previous: string) => {
         if (account.encryptedCredentials !== previous) throw new Error("fixture revision conflict");
@@ -154,6 +158,69 @@ describe("shared probe account login", () => {
     await RelayChannelProbeAccountService.getInstance().save(accountRequest);
   });
 
+  it("converts and rotates one write-only key without logging in for either bound target", async () => {
+    const service = RelayChannelProbeAccountService.getInstance();
+    await service.getToken("account-1");
+    const loginEditor = await service.getEditor("account-1");
+    const input = {
+      credentialSource: "static" as const,
+      name: "Static",
+      sessionAllowedOrigins: ["https://api.example.com"],
+    };
+    const first = await service.save(
+      { ...input, staticAccessToken: "fixture-key-a", expectedRevision: loginEditor.revision },
+      "account-1",
+    );
+    expect(first).toMatchObject({ id: "account-1", credentialSource: "static", cached: false, hasCredentials: true });
+    expect(first).not.toHaveProperty("nextLoginAt");
+    expect(cache.size).toBe(0);
+    expect(account.lastLoginAttemptAt).toBeNull();
+    const editor = await service.getEditor("account-1");
+    expect(editor).not.toHaveProperty("loginWorkflow");
+    expect(editor.sessionAllowedOrigins).toEqual(input.sessionAllowedOrigins);
+    expect(JSON.stringify([first, editor, await service.list(), account])).not.toContain("fixture-key-a");
+    expect(await service.configuredVariableNames("account-1")).toEqual(["accountToken"]);
+    await expect(service.refresh("account-1")).rejects.toThrow();
+
+    const targets = [{ accountId: first.id }, { accountId: first.id }];
+    const readKeys = () =>
+      Promise.all(
+        targets.map(async ({ accountId }) => (await service.getStaticCredential(accountId))?.staticAccessToken),
+      );
+    expect(await readKeys()).toEqual(["fixture-key-a", "fixture-key-a"]);
+    await service.save({ ...input, name: "Renamed", expectedRevision: editor.revision }, first.id);
+    expect(await readKeys()).toEqual(["fixture-key-a", "fixture-key-a"]);
+    await expect(
+      service.save({ ...input, staticAccessToken: "fixture-stale", expectedRevision: editor.revision }, first.id),
+    ).rejects.toMatchObject({ statusCode: 409 });
+    const current = await service.getEditor(first.id);
+    await service.save({ ...input, staticAccessToken: "fixture-key-b", expectedRevision: current.revision }, first.id);
+    expect(await readKeys()).toEqual(["fixture-key-b", "fixture-key-b"]);
+    expect(login).toHaveBeenCalledOnce();
+    expect(cache.size).toBe(0);
+
+    const switched = await service.getEditor(first.id);
+    await expect(
+      service.save({ ...accountRequest, credentials: undefined, expectedRevision: switched.revision }, first.id),
+    ).rejects.toThrow();
+    await service.save({ ...accountRequest, expectedRevision: switched.revision }, first.id);
+    expect(await service.getStaticCredential(first.id)).toBeUndefined();
+    expect(await service.getToken(first.id)).toBe("session-secret");
+    expect(login).toHaveBeenCalledTimes(2);
+  });
+
+  it("requires a key when creating or switching to a static account", async () => {
+    const service = RelayChannelProbeAccountService.getInstance();
+    const body = {
+      credentialSource: "static" as const,
+      name: "Static",
+      sessionAllowedOrigins: ["https://api.example.com"],
+    };
+    await expect(service.save(body)).rejects.toThrow();
+    const editor = await service.getEditor("account-1");
+    await expect(service.save({ ...body, expectedRevision: editor.revision }, "account-1")).rejects.toThrow();
+  });
+
   it("encrypts login requests and credentials and never returns tokens or secrets in account DTOs", async () => {
     expect(account).not.toHaveProperty("loginWorkflow");
     expect(JSON.stringify(account)).not.toContain("secret-value");
@@ -180,7 +247,7 @@ describe("shared probe account login", () => {
       credentials: undefined,
       expectedRevision: editor.revision,
       retainedFields: editor.retainedFields,
-      loginWorkflow: editor.loginWorkflow,
+      loginWorkflow: editor.loginWorkflow!,
       credentialUpdates: { password: "replacement-password" },
     };
     await service.save(update, "account-1");

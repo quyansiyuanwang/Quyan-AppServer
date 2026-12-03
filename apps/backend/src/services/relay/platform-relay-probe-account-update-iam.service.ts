@@ -56,8 +56,9 @@ export class PlatformRelayProbeAccountUpdateIamService {
     if (!parsed.success)
       throw new BadRequestError("Invalid probe account configuration", undefined, { messageKey: "errors.badRequest" });
     if (
-      Object.hasOwn(parsed.data.credentials ?? {}, "accountToken") ||
-      Object.hasOwn(parsed.data.credentialUpdates ?? {}, "accountToken")
+      parsed.data.credentialSource !== "static" &&
+      (Object.hasOwn(parsed.data.credentials ?? {}, "accountToken") ||
+        Object.hasOwn(parsed.data.credentialUpdates ?? {}, "accountToken"))
     )
       throw new BadRequestError("Reserved probe account variable", undefined, {
         messageKey: "relayChannelProbe.accountReservedVariable",
