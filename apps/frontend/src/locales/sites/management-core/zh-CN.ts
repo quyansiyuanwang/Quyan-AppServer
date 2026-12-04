@@ -488,6 +488,9 @@ const zhCN = {
     socialAuthTitle: '社交登录设置',
     socAuthFrontendBaseUrl: '前端基础URL',
     socAuthFrontendBaseUrlHelp: '用于OAuth回调的公开前端地址，例如 https://example.com',
+    socAuthAndroidAppLinkOrigin: 'Android App Link 域名',
+    socAuthAndroidAppLinkOriginHelp:
+      'Android 登录回调使用的 HTTPS 域名，固定回调路径为 /oauth/android/callback；留空时设备码仍可登录，但不能使用 App 内浏览器登录。',
     socAuthQrLoginEnabled: '启用扫码登录',
     socAuthQrLoginEnabledHelp: '允许用户通过第一方应用扫码登录',
     socAuthStateTtlSeconds: 'OAuth状态有效期（秒）',

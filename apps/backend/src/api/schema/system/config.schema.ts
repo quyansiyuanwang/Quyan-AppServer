@@ -97,6 +97,7 @@ const socialAuthWechatSchema = z.object({
 export const setSocialAuthConfigBodySchema = z
   .object({
     frontendBaseUrl: managedUrlSchema,
+    androidAppLinkOrigin: managedUrlSchema,
     qrLoginEnabled: z.coerce.boolean(),
     stateTtlSeconds: z.coerce.number().int().min(60).max(3600),
     qrLoginTtlSeconds: z.coerce.number().int().min(60).max(1800),

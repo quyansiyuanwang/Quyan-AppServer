@@ -187,6 +187,7 @@ function buildSocialConfig(source: EnvSnapshot, runtime: { isProduction: boolean
     frontendBaseUrl: String(
       source.FRONTEND_BASE_URL || (runtime.isProduction ? `https://auth.${runtime.rootDomain}` : ""),
     ).trim(),
+    androidAppLinkOrigin: String(source.ANDROID_APP_LINK_ORIGIN || "").trim(),
     github: {
       enabled: source.GITHUB_OAUTH_ENABLED === "true",
       clientId: String(source.GITHUB_OAUTH_CLIENT_ID || "").trim(),
