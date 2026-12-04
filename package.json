@@ -27,7 +27,7 @@
     "build:docs": "pnpm --filter @quyan/docs-site run build",
     "build:cli:native": "tsx scripts/cli-native.ts build",
     "build:client": "pnpm --filter @quyan/client run build",
-    "build:client:android": "pnpm --filter @quyan/client tauri android build --debug --target aarch64",
+    "build:client:android": "tsx scripts/client-android.ts",
     "build": "concurrently --kill-others-on-fail --max-processes 2 --names backend,frontend,docs \"pnpm run build:backend\" \"pnpm run build:frontend\" \"pnpm run build:docs\"",
     "build:production:backend": "pnpm --filter @quyan/backend run build:production",
     "build:production:frontend": "pnpm --filter @quyan/frontend run build:production",

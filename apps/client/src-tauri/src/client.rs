@@ -104,7 +104,7 @@ pub async fn verify_two_factor(challenge_token: String, code: String) -> Result<
     let path = "/v1/auth/verify-2fa";
     let mut builder = client
         .client
-        .post(format!("{}{path}", api_base()))
+        .post(format!("{}{path}", api_base()?))
         .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECONDS))
         .bearer_auth(credentials.access_token)
         .json(&body);
@@ -219,9 +219,12 @@ impl ApiClient {
         let credentials = current_credentials().map_err(|message| ApiFailure {
             value: json!({ "code": 1001, "message": message }),
         })?;
+        let api_base = api_base().map_err(|message| ApiFailure {
+            value: json!({ "code": 1005, "message": message }),
+        })?;
         let mut builder = self
             .client
-            .request(method, format!("{}{path}", api_base()))
+            .request(method, format!("{api_base}{path}"))
             .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECONDS))
             .bearer_auth(&credentials.access_token);
         if let Some(body) = body.as_ref() {
@@ -265,7 +268,7 @@ impl ApiClient {
         let credentials = current_credentials()?;
         let response = self
             .client
-            .get(format!("{}/v1/auth/replay-signing-session", api_base()))
+            .get(format!("{}/v1/auth/replay-signing-session", api_base()?))
             .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECONDS))
             .bearer_auth(credentials.access_token)
             .send()
@@ -312,9 +315,13 @@ fn random_hex(bytes: usize) -> String {
     data.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn api_base() -> String {
-    std::env::var("QUYAN_API_BASE_URL")
-        .unwrap_or_else(|_| "http://127.0.0.1:10001".into())
-        .trim_end_matches('/')
-        .into()
+fn api_base() -> Result<String, String> {
+    option_env!("QUYAN_API_BASE_URL")
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| value.trim_end_matches('/').to_string())
+        .ok_or_else(|| {
+            "QUYAN_API_BASE_URL is not configured; rebuild the client with the API origin"
+                .to_string()
+        })
 }
