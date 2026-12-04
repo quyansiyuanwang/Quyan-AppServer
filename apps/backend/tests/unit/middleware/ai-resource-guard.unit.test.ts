@@ -11,10 +11,10 @@ function response() {
   return Object.assign(new EventEmitter(), { writableEnded: false, destroyed: false }) as any;
 }
 let service: AIResourceService;
-function setup() {
+function setup(readRss = () => 0) {
   service = new AIResourceService(
     buildAiResourcesConfig({ AI_MAX_ACTIVE_REQUESTS: "1", AI_MAX_QUEUED_REQUESTS: "1" }),
-    () => 0,
+    readRss,
   );
   vi.spyOn(AIResourceService, "getInstance").mockReturnValue(service);
 }
@@ -23,6 +23,27 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 describe("pre-parser AI admission", () => {
+  it("keeps relay bodies unread during memory pressure and admits them after recovery", async () => {
+    const config = buildAiResourcesConfig({});
+    let rss = config.memory.highWatermarkBytes;
+    setup(() => rss);
+    const req = request("/relay/proxy/v1/chat/completions");
+    const res = response();
+    const next = vi.fn();
+    aiResourceGuard(req, res, next);
+    await Promise.resolve();
+    expect(next).not.toHaveBeenCalled();
+    expect(req.listenerCount("data")).toBe(0);
+    expect(service.snapshot()).toMatchObject({ active: 0, queued: 1, pressured: true });
+    rss = config.memory.resumeWatermarkBytes;
+    service.sample();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(next).toHaveBeenCalledExactlyOnceWith();
+    res.writableEnded = true;
+    res.emit("finish");
+    expect(service.snapshot()).toMatchObject({ active: 0, queued: 0 });
+  });
   it("leaves waiting request bodies unread and binds admitted callbacks to their root", async () => {
     setup();
     const occupied = await service.acquire();

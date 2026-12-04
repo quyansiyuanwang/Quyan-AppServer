@@ -10,13 +10,16 @@ import { createHash, randomBytes } from "node:crypto";
 import { env } from "@/config/env";
 import { AI_REQUEST_LOG_PREFIX } from "@/constant/ai-request-log";
 import { TooManyRequestsError } from "@/util/errors";
+import { getLogger, LogCategory } from "@/util/logger";
+
+const logger = getLogger("AIResourceAdmission", LogCategory.SYSTEM);
 
 export const AI_LEASE_HEADER = "x-appserver-ai-lease";
 export const aiResourceContext = new AsyncLocalStorage<AIResourceLease>();
 registerAIResourceSnapshotReader(() => aiResourceContext.getStore()?.resourceConfig);
 registerAIHttpAgentReader(() => aiResourceContext.getStore()?.agents);
-export const aiCapacityError = () =>
-  new TooManyRequestsError("AI resource capacity exhausted", undefined, undefined, {
+export const aiCapacityError = (retryAfter?: number) =>
+  new TooManyRequestsError("AI resource capacity exhausted", retryAfter, undefined, {
     messageKey: "relayProxy.aiCapacityExceeded",
   });
 export function aiAbortError(): Error {
@@ -118,6 +121,18 @@ export class AIResourceService {
   snapshot() {
     return { active: this.active, queued: this.waiters.length, rssBytes: this.rss, pressured: this.pressured };
   }
+  private capacityError(reason: "queue_full" | "queue_timeout") {
+    logger.warn("AI request admission rejected", {
+      reason,
+      ...this.snapshot(),
+      maxActiveRequests: this.config.maxActiveRequests,
+      maxQueuedRequests: this.config.maxQueuedRequests,
+      queueTimeoutMs: this.config.queueTimeoutMs,
+      highWatermarkBytes: this.config.memory.highWatermarkBytes,
+      resumeWatermarkBytes: this.config.memory.resumeWatermarkBytes,
+    });
+    return aiCapacityError(Math.max(1, Math.ceil(this.config.memory.sampleIntervalMs / 1000)));
+  }
   tryAcquire(): AIResourceLease | undefined {
     this.start();
     if (this.pressured || this.active >= this.config.maxActiveRequests || this.waiters.length) return undefined;
@@ -128,7 +143,8 @@ export class AIResourceService {
     if (signal?.aborted) throw aiAbortError();
     const lease = this.tryAcquire();
     if (lease) return lease;
-    if (this.pressured || this.waiters.length >= this.config.maxQueuedRequests) throw aiCapacityError();
+    // Memory pressure pauses execution, but unread requests can wait within the same bounded queue.
+    if (this.waiters.length >= this.config.maxQueuedRequests) throw this.capacityError("queue_full");
     return new Promise((resolve, reject) => {
       let done = false;
       const finish = (error: Error) => {
@@ -140,7 +156,7 @@ export class AIResourceService {
         reject(error);
       };
       const abort = () => finish(aiAbortError());
-      const timer = setTimeout(() => finish(aiCapacityError()), this.config.queueTimeoutMs);
+      const timer = setTimeout(() => finish(this.capacityError("queue_timeout")), this.config.queueTimeoutMs);
       const waiter: Waiter = {
         start: Date.now(),
         reject: finish,

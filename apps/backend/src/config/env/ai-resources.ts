@@ -32,8 +32,8 @@ export function buildAiResourcesConfig(source: EnvSnapshot) {
     throw new Error("AI HTTP limits require maxFreeSockets <= maxSockets <= maxTotalSockets");
   return {
     maxActiveRequests: integer("AI_MAX_ACTIVE_REQUESTS", 3),
-    maxQueuedRequests: integer("AI_MAX_QUEUED_REQUESTS", 4, 0),
-    queueTimeoutMs: integer("AI_QUEUE_TIMEOUT_MS", 10000),
+    maxQueuedRequests: integer("AI_MAX_QUEUED_REQUESTS", 16, 0),
+    queueTimeoutMs: integer("AI_QUEUE_TIMEOUT_MS", 40000),
     memory: {
       sampleIntervalMs: integer("AI_MEMORY_SAMPLE_INTERVAL_MS", 1000),
       highWatermarkBytes,
