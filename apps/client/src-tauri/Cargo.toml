@@ -1,0 +1,25 @@
+[package]
+name = "quyan-client"
+version = "0.1.0"
+description = "Quyan cross-platform client"
+edition = "2021"
+rust-version = "1.88"
+
+[lib]
+name = "quyan_client_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.5.1", features = [] }
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2.9.5", features = [] }
+tauri-plugin-opener = "2.5.3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+chrono = "0.4"
+dirs = "6"
+sha2 = "0.10"
+base64 = "0.22"
+getrandom = "0.3"
