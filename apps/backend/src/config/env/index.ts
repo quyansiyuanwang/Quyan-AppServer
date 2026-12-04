@@ -8,6 +8,7 @@ import { buildRuntimeConfig } from "./runtime";
 import { buildSecurityConfig } from "./security";
 import { assertNotRunningFromDist, EnvironmentSource, type EnvSnapshot } from "./source";
 import { assertEnvironment } from "./validators";
+import { buildRelayPayloadDeployment } from "../relay-payload-policy";
 
 assertNotRunningFromDist();
 
@@ -19,6 +20,15 @@ let envSnapshot: EnvSnapshot = new Proxy({} as EnvSnapshot, {
 assertEnvironment(envSnapshot);
 
 const runtime = buildRuntimeConfig(envSnapshot);
+const integrations = buildIntegrationsConfig(envSnapshot);
+if (runtime.logging.nodeId && runtime.nodeRole === "primary") {
+  const { archive } = integrations.objectStorage;
+  if (
+    !archive.enabled &&
+    [archive.endpoint, archive.region, archive.bucket, archive.accessKeyId, archive.accessKeySecret].some(Boolean)
+  )
+    throw new Error("Shared primary logging requires either complete ARCHIVE_OSS configuration or none");
+}
 const resolvedEnvironment = {
   runtime,
   // Compatibility fallback only; runtime consumers use AIResourceConfigService.
@@ -66,7 +76,8 @@ const resolvedEnvironment = {
   redis: buildRedisConfig(envSnapshot),
   rateLimit: buildRateLimitConfig(envSnapshot),
   relay: buildRelayConfig(envSnapshot),
-  integrations: buildIntegrationsConfig(envSnapshot),
+  relayPayloadStorage: buildRelayPayloadDeployment(envSnapshot),
+  integrations,
   diagnostics: buildDiagnostics(envSnapshot),
 };
 

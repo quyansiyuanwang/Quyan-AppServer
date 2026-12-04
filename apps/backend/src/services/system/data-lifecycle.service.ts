@@ -1,7 +1,7 @@
 import { createHash } from "crypto";
 import { promises as fs } from "fs";
 import { gzipSync } from "zlib";
-import path from "path";
+import { expiredServerLogFiles, openServerLogFile, serverLogDirectory } from "@/util/server-log-files";
 import type { Request } from "express";
 import OSS from "ali-oss";
 import { env } from "@/config/env";
@@ -39,7 +39,6 @@ import { iamAccountDenied } from "@/store/users/iam-account-principal";
 const logger = getLogger("DataLifecycleService", LogCategory.SYSTEM);
 const ARCHIVE_BATCH_SIZE = 1000;
 const SERVER_LOG_DATASET = "server_logs" as const;
-const SERVER_LOG_FILE_PATTERN = /^(?:combined|error)-(\d{4}-\d{2}-\d{2})(?:-\d+)?\.log(?:\.gz)?$/;
 const DEFAULT_SCHEDULE_TIME = "03:20";
 const SCHEDULE_TIMEZONE = "Asia/Shanghai";
 
@@ -783,32 +782,15 @@ export class DataLifecycleService {
     }
   }
 
-  private async listServerLogCandidates(cutoffAt: Date): Promise<Array<{ name: string; path: string; date: Date }>> {
-    const logsDir = path.join(env.runtime.cwd || process.cwd(), "logs");
-    let entries: Array<{ name: string; isFile: () => boolean }>;
-    try {
-      entries = (await fs.readdir(logsDir, { withFileTypes: true })) as unknown as Array<{
-        name: string;
-        isFile: () => boolean;
-      }>;
-    } catch (error) {
-      const errorCode =
-        error && typeof error === "object" && "code" in error ? (error as { code?: unknown }).code : undefined;
-      if (errorCode === "ENOENT") return [];
-      throw error;
-    }
+  private listServerLogCandidates(cutoffAt: Date) {
+    return expiredServerLogFiles(serverLogDirectory(env.runtime), cutoffAt, Boolean(env.runtime.logging?.nodeId));
+  }
 
-    return entries
-      .filter((entry) => entry.isFile())
-      .map((entry) => {
-        const match = entry.name.match(SERVER_LOG_FILE_PATTERN);
-        if (!match) return null;
-        const date = new Date(`${match[1]}T23:59:59.999Z`);
-        return Number.isNaN(date.getTime()) ? null : { name: entry.name, path: path.join(logsDir, entry.name), date };
-      })
-      .filter((candidate): candidate is { name: string; path: string; date: Date } => Boolean(candidate))
-      .filter((candidate) => candidate.date < cutoffAt)
-      .sort((left, right) => left.date.getTime() - right.date.getTime());
+  private async readServerLogCandidate(filePath: string): Promise<Buffer> {
+    if (!env.runtime.logging?.nodeId) return fs.readFile(filePath);
+    const file = await openServerLogFile(filePath);
+    if (!file) throw new Error("Shared log file no longer available");
+    return file.readFile().finally(() => file.close());
   }
 
   private async archiveServerLogs(input: {
@@ -826,7 +808,7 @@ export class DataLifecycleService {
       const client = this.getOssClient();
       for (const [index, candidate] of candidates.entries()) {
         await input.guard?.recheck();
-        const source = await fs.readFile(candidate.path);
+        const source = await this.readServerLogCandidate(candidate.path);
         const compressed = candidate.name.endsWith(".gz") ? source : gzipSync(source, { level: 9 });
         const sha256 = createHash("sha256").update(compressed).digest("hex");
         const objectKey = this.objectKey(SERVER_LOG_DATASET, input.run.id, input.cutoffAt, index, candidate.name);
@@ -867,12 +849,15 @@ export class DataLifecycleService {
         if (input.guard) await this.iamExecution.repository.commitArchive(input.guard, artifactInput, []);
         else await this.repository.createArchiveArtifact(artifactInput);
         archivedCount += 1;
-        // The local file is removed only after OSS upload, checksum, and length verification.
-        if (input.guard) {
-          await input.guard.recheck();
-          const current = await fs.readFile(candidate.path);
-          if (!source.equals(current)) throw iamAccountDenied();
-          await input.guard.recheck();
+        // Remove only the verified source. Shared files are re-read even in legacy IAM mode.
+        if (input.guard || env.runtime.logging?.nodeId) {
+          await input.guard?.recheck();
+          const current = await this.readServerLogCandidate(candidate.path);
+          if (!source.equals(current)) {
+            if (input.guard) throw iamAccountDenied();
+            throw new Error("Shared log changed while being archived; source retained");
+          }
+          await input.guard?.recheck();
         }
         await fs.unlink(candidate.path);
         if (input.guard) await this.iamExecution.repository.recordExternalDeletion(input.guard, input.run.id);

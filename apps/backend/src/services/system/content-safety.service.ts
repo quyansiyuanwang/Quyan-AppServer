@@ -407,6 +407,21 @@ export class ContentSafetyService {
       : await this.getPublicConfig();
     return effective.responseEnabled && (await this.rules("response", context?.userId)).length > 0;
   }
+  /** Only bypass materialization when the same attempt snapshot proves there is no inspection. */
+  async requiresBody(
+    direction: ContentSafetyDirection,
+    context?: { userId?: string; tokenConfig?: ContentSafetyPolicyOverride | null },
+  ) {
+    try {
+      const effective = context?.userId
+        ? await this.getEffectivePolicy(context.userId, context.tokenConfig)
+        : await this.getPublicConfig();
+      const config = await this.config(direction, effective);
+      return config.enabled && (config.aiEnabled || (await this.rules(direction, context?.userId)).length > 0);
+    } catch {
+      return true;
+    }
+  }
   async prepareAttempt(context?: { userId?: string; tokenConfig?: ContentSafetyPolicyOverride | null }) {
     const effective = context?.userId
       ? await this.getEffectivePolicy(context.userId, context.tokenConfig)

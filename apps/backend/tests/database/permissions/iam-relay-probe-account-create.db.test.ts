@@ -125,6 +125,21 @@ afterEach(async () => {
   await prisma.group.deleteMany({ where: { id: groupId } });
 });
 describe("probe account creation authorization", () => {
+  it("authorizes static credential creation on the same resources and never projects the key", async () => {
+    const body = {
+      name: input().name,
+      credentialSource: "static" as const,
+      staticAccessToken: "fixture-static-private",
+      sessionAllowedOrigins: ["https://panel.example.test"],
+    };
+    const created = await create(body);
+    expect(created).toMatchObject({ credentialSource: "static", hasCredentials: true, cached: false });
+    expect(JSON.stringify(created)).not.toContain(body.staticAccessToken);
+    await policy("Deny", platformRelayProbeAccountControlArn());
+    await expect(create({ ...body, name: prefix + "static-denied" })).rejects.toMatchObject({ statusCode: 403 });
+    expect(await prisma.relayChannelProbeAccount.count({ where: { name: prefix + "static-denied" } })).toBe(0);
+  });
+
   it("creates a CUID resource with encrypted credentials and a public response", async () => {
     const result = await create();
     expect(result).toMatchObject({ name: input().name, hasCredentials: true, cached: false });

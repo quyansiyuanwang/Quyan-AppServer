@@ -55,7 +55,8 @@ describe("AI deployment budgets", () => {
   it("supplies the documented low-memory defaults", () => {
     const config = buildAiResourcesConfig({});
     expect(config.maxActiveRequests).toBe(3);
-    expect(config.maxQueuedRequests).toBe(4);
+    expect(config.maxQueuedRequests).toBe(16);
+    expect(config.queueTimeoutMs).toBe(40000);
     expect(config.memory.highWatermarkBytes).toBe(512 * 1024 * 1024);
     expect(buildChatResourceConfig({}).resourceLimits.outputLimitBytes).toBe(60 * 1024);
     expect(buildAiRequestLogConfig({}).responseBodyBytes).toBe(256 * 1024);

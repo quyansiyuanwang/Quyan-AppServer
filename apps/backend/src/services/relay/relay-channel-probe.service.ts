@@ -103,7 +103,7 @@ import { RelayChannelProbeLockService } from "./relay-channel-probe-lock.service
 import { RedisService } from "@/services/infrastructure/redis.service";
 import { PermissionService } from "@/services/users/permission.service";
 import { Permission } from "@/constant/permission";
-import { RelayChannelProbeAccountService } from "./relay-channel-probe-account.service";
+import { RelayChannelProbeAccountService, type ProbeStaticCredential } from "./relay-channel-probe-account.service";
 import { readProbeJsonPath, interpolateRequiredProbeVariables } from "./probe-workflow.util";
 export { readProbeJsonPath, interpolateRequiredProbeVariables } from "./probe-workflow.util";
 import { RelayChannelProbeAccountRepository } from "@/store/relay/relay-channel-probe-account.repository";
@@ -2841,6 +2841,17 @@ export class RelayChannelProbeService {
     const pricingSnapshot = await this.createPricingSnapshot(profile, pricing.rate, run.probeMemberChannelId);
     const balanceTolerance = Number(profile.balanceSettlementTolerance);
     const balanceReads = profile.balanceSettlementReads;
+    const staticCredential = accountId ? await this.accountService.getStaticCredential(accountId) : undefined;
+    const readBalance = (variables: Record<string, string>, baseline?: number) =>
+      this.readSettledBalance(
+        workflow,
+        { ...variables },
+        balanceTolerance,
+        balanceReads,
+        baseline,
+        accountId,
+        staticCredential,
+      );
     let accountReloginAttempted = false;
     for (let index = 0; index < run.sampleCount; index += 1) {
       let modelRequestSent = false;
@@ -2848,13 +2859,11 @@ export class RelayChannelProbeService {
       try {
         await assertProbeRunExecution();
         const executionChannel = this.resolveProbeExecutionChannel(profile, run.probeMemberChannelId);
-        const variables = await this.resolveProbeVariables(profile, executionChannel.id, accountId);
+        const variables = await this.resolveProbeVariables(profile, executionChannel.id, accountId, staticCredential);
         observedAccountToken = accountId ? variables.accountToken : undefined;
         const cacheBusterId = run.cacheMode === "allow-cache" ? undefined : randomUUID();
         if (run.cacheMode === "warm-and-read") {
-          const warmupBefore = await this.runProbePhase("读取预热前稳定余额", () =>
-            this.readSettledBalance(workflow, { ...variables }, balanceTolerance, balanceReads, undefined, accountId),
-          );
+          const warmupBefore = await this.runProbePhase("读取预热前稳定余额", () => readBalance(variables));
           const warmup = await this.runProbePhase("缓存预热请求", () => {
             modelRequestSent = true;
             return this.callUpstream(
@@ -2876,18 +2885,9 @@ export class RelayChannelProbeService {
             usage: warmupUsage.upstreamUsage,
           });
           // A warmup must finish posting before its matching measurement baseline.
-          await this.readSettledBalance(
-            workflow,
-            { ...variables },
-            balanceTolerance,
-            balanceReads,
-            warmupBefore.balance,
-            accountId,
-          );
+          await readBalance(variables, warmupBefore.balance);
         }
-        const before = await this.runProbePhase("读取请求前稳定余额", () =>
-          this.readSettledBalance(workflow, { ...variables }, balanceTolerance, balanceReads, undefined, accountId),
-        );
+        const before = await this.runProbePhase("读取请求前稳定余额", () => readBalance(variables));
         await waitForProbeSettlement(PROBE_BEFORE_REQUEST_SETTLEMENT_DELAY_MS);
         const upstream = await this.runProbePhase("最小模型请求", () => {
           modelRequestSent = true;
@@ -2904,16 +2904,7 @@ export class RelayChannelProbeService {
         });
         const usage = this.extractUsage(upstream.response);
         assertProbeUsage(usage);
-        const after = await this.runProbePhase("等待上游扣费稳定", () =>
-          this.readSettledBalance(
-            workflow,
-            { ...variables },
-            balanceTolerance,
-            balanceReads,
-            before.balance,
-            accountId,
-          ),
-        );
+        const after = await this.runProbePhase("等待上游扣费稳定", () => readBalance(variables, before.balance));
         const divisor = Number(profile.upstreamBalanceDivisor);
         if (!Number.isFinite(divisor) || divisor <= 0)
           throw new BadRequestError("上游余额换算除数无效", undefined, {
@@ -2977,7 +2968,7 @@ export class RelayChannelProbeService {
         await assertProbeRunExecution();
         const balanceUnauthorized =
           accountId && error instanceof Error && error.message.includes("PROBE_BALANCE_AUTH_EXPIRED");
-        if (balanceUnauthorized) {
+        if (balanceUnauthorized && !staticCredential) {
           // A balance 401 is distinct from an upstream model-key 401. Evict the
           // session, but never reissue a model request that may have been billed.
           if (observedAccountToken) await this.accountService.invalidateSession(accountId, observedAccountToken);
@@ -2994,9 +2985,16 @@ export class RelayChannelProbeService {
         }
         // A shared session may have appeared in a workflow URL/header/body. Do not
         // expose arbitrary upstream diagnostics containing a credential in a run DTO.
-        const errorMessage = accountId
-          ? "余额请求失败；号池令牌可能已失效，请在登录冷却后重新运行"
-          : this.safeError(error);
+        const errorMessage = staticCredential
+          ? translateMessage(
+              balanceUnauthorized
+                ? "relayChannelProbe.accountStaticUnauthorized"
+                : "relayChannelProbe.accountStaticBalanceFailed",
+              DEFAULT_BACKEND_LOCALE,
+            )
+          : accountId
+            ? "余额请求失败；号池令牌可能已失效，请在登录冷却后重新运行"
+            : this.safeError(error);
         samples.push({
           index: index + 1,
           status: errorMessage.includes("PROBE_BALANCE_SETTLEMENT_TIMEOUT") ? "settlement_timeout" : "failed",
@@ -3053,11 +3051,14 @@ export class RelayChannelProbeService {
     workflow: RelayChannelProbeWorkflowStepDto[],
     variables: Record<string, string>,
     accountId?: string,
+    staticCredential?: ProbeStaticCredential,
   ): Promise<ProbeBalanceSnapshot> {
     let balance: number | undefined;
     for (const step of workflow) {
-      if (accountId) variables = await this.accountService.getRequestVariables(accountId, step, variables);
+      if (staticCredential) variables.accountToken = staticCredential.staticAccessToken;
+      else if (accountId) variables = await this.accountService.getRequestVariables(accountId, step, variables);
       const rawUrl = interpolateRequiredProbeVariables(step.url, variables) as string;
+      if (staticCredential) this.accountService.assertStaticRequest(staticCredential, step, rawUrl);
       const safe = configureAIOutboundAgents(await assertSafeOutboundUrl(rawUrl));
       try {
         await assertProbeRunExecution();
@@ -3126,6 +3127,7 @@ export class RelayChannelProbeService {
     stableReadCount: number,
     baseline?: number,
     accountId?: string,
+    staticCredential?: ProbeStaticCredential,
   ): Promise<{ balance: number; snapshots: ProbeBalanceSnapshot[] }> {
     const normalizedTolerance = Number.isFinite(tolerance) && tolerance > 0 ? tolerance : 0.000001;
     const requiredReads = Math.max(2, Math.floor(stableReadCount || 2));
@@ -3134,7 +3136,7 @@ export class RelayChannelProbeService {
     let stableReads = 0;
     let previous: ProbeBalanceSnapshot | undefined;
     while (Date.now() <= deadline) {
-      const snapshot = await this.readBalanceSnapshot(workflow, { ...variables }, accountId);
+      const snapshot = await this.readBalanceSnapshot(workflow, { ...variables }, accountId, staticCredential);
       snapshots.push(snapshot);
       const chargeObserved = baseline == null || snapshot.balance < baseline - normalizedTolerance;
       stableReads =
@@ -3470,6 +3472,7 @@ export class RelayChannelProbeService {
     profile: ProbeProfileRecord,
     memberId: string,
     accountId?: string,
+    staticCredential?: ProbeStaticCredential,
   ): Promise<Record<string, string>> {
     const credentials = profile.encryptedCredentials ? this.decryptCredentials(profile) : {};
     const candidate = profile.relayChannel.channelType === "pooled" ? credentials[memberId] : credentials;
@@ -3484,7 +3487,7 @@ export class RelayChannelProbeService {
         messageKey: "relayChannelProbe.credentialsInvalidFormat",
       });
     const variables = Object.fromEntries(entries) as Record<string, string>;
-    if (accountId) {
+    if (accountId && !staticCredential) {
       await assertProbeRunExecution();
       variables.accountToken = await this.accountService.getToken(accountId);
     }

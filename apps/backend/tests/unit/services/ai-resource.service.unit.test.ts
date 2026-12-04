@@ -56,7 +56,7 @@ describe("AI resource admission", () => {
   });
   it("uses RSS hysteresis without killing existing work", async () => {
     let rss = 0;
-    const service = create({}, () => rss);
+    const service = create({ AI_MAX_QUEUED_REQUESTS: "0" }, () => rss);
     const lease = await service.acquire();
     rss = 513 * 1024 * 1024;
     service.sample();
@@ -69,6 +69,40 @@ describe("AI resource admission", () => {
     rss = 448 * 1024 * 1024;
     service.sample();
     service.tryAcquire()!.release();
+  });
+  it("queues during memory pressure and resumes FIFO only below the resume watermark", async () => {
+    vi.useFakeTimers();
+    const config = buildAiResourcesConfig({});
+    let rss = config.memory.highWatermarkBytes;
+    const service = create({ AI_MAX_QUEUED_REQUESTS: "2" }, () => rss);
+    const first = service.acquire();
+    const second = service.acquire();
+    expect(service.snapshot()).toMatchObject({ active: 0, queued: 2, pressured: true });
+    await expect(service.acquire()).rejects.toMatchObject({ statusCode: 429, retryAfter: 1 });
+    rss = config.memory.highWatermarkBytes - 1;
+    await vi.advanceTimersByTimeAsync(config.memory.sampleIntervalMs);
+    expect(service.snapshot()).toMatchObject({ active: 0, queued: 2, pressured: true });
+    rss = config.memory.resumeWatermarkBytes;
+    await vi.advanceTimersByTimeAsync(config.memory.sampleIntervalMs);
+    const firstLease = await first;
+    expect(firstLease.waitedMs).toBe(config.memory.sampleIntervalMs * 2);
+    expect(service.snapshot()).toMatchObject({ active: 1, queued: 1, pressured: false });
+    firstLease.release();
+    (await second).release();
+    expect(service.snapshot()).toMatchObject({ active: 0, queued: 0 });
+  });
+  it("bounds memory-pressure waits by timeout and cancellation", async () => {
+    vi.useFakeTimers();
+    const service = create({ AI_QUEUE_TIMEOUT_MS: "10" }, () => 600 * 1024 * 1024);
+    const controller = new AbortController();
+    const cancelled = expect(service.acquire(controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    controller.abort();
+    await cancelled;
+    expect(service.snapshot().queued).toBe(0);
+    const timedOut = expect(service.acquire()).rejects.toMatchObject({ statusCode: 429, retryAfter: 1 });
+    await vi.advanceTimersByTimeAsync(10);
+    await timedOut;
+    expect(service.snapshot()).toMatchObject({ active: 0, queued: 0, pressured: true });
   });
   it("binds internal hops to live roots, authorization and paths; capabilities are one-use", async () => {
     const service = create();

@@ -17,7 +17,7 @@ export default defineDocsPage({
     'zh-CN': '查找 API 请求、理解统计口径，并搜索获准的服务器日志文件。',
   },
   tags: ['logs', 'request', 'server', 'iam'],
-  updatedAt: '2026-10-30',
+  updatedAt: '2026-12-05',
   content: {
     en: contentEn,
     'zh-CN': contentZh,

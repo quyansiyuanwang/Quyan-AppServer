@@ -702,6 +702,11 @@ const zhCN = {
     targetProfileRequired: "请先保存探针模板，再配置目标",
     accountNotFound: "号池账号不存在",
     accountCredentialsRequired: "首次创建号池账号必须填写登录凭据",
+    accountStaticRefreshUnavailable: "静态 Access Key 无需刷新；请编辑号池来更换密钥。",
+    accountStaticOriginDenied: "此余额请求地址不在号池 Access Key 的允许来源中。",
+    accountStaticFieldUnavailable: "直接填写 Access Key 的号池只提供 accountToken。",
+    accountStaticUnauthorized: "余额接口拒绝了号池 Access Key，请在号池中更换密钥。",
+    accountStaticBalanceFailed: "探针执行失败，请检查余额工作流、号池 Access Key 及其允许来源。",
     accountReservedVariable: "accountToken 是保留变量",
     accountSessionConfigurationInvalid:
       "请检查会话字段名称、选中的令牌字段和刷新地址。保留已保存的刷新字段时须携带当前号池配置版本。",
@@ -816,6 +821,7 @@ const zhCN = {
     priorityUnique: "priority 不能重复",
   },
   relayProxy: {
+    temporaryStorageUnavailable: "转发临时存储暂不可用，请稍后重试。",
     aiCapacityExceeded: "AI 服务资源暂时不足，请稍后重试",
     aiContentTooLarge: "AI 内容超过配置的资源容量上限",
     multipartModelRewriteFailed: "无法安全改写 multipart 请求中的模型字段",

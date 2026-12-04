@@ -55,6 +55,62 @@ beforeEach(() => {
   getEditor.mockResolvedValue(fixture())
 })
 describe('probe account editor', () => {
+  it('creates a direct key account without any login fields and clears the write-only input', async () => {
+    const { editor, wrapper } = setup()
+    editor.create()
+    editor.form.credentialSource = 'static'
+    editor.form.name = 'Direct'
+    editor.form.allowedOrigins = ['https://panel.example.com/']
+    await editor.save()
+    expect(create).not.toHaveBeenCalled()
+    editor.staticAccessToken.value = 'fixture-key'
+    await editor.save()
+    expect(create).toHaveBeenCalledExactlyOnceWith({
+      credentialSource: 'static',
+      name: 'Direct',
+      staticAccessToken: 'fixture-key',
+      sessionAllowedOrigins: ['https://panel.example.com'],
+    })
+    expect(editor.staticAccessToken.value).toBe('')
+    wrapper.unmount()
+  })
+  it('opens a static account with no key and omits the field on a rename', async () => {
+    const { editor, wrapper } = setup()
+    getEditor.mockResolvedValue({
+      account: { id: 'fixture', name: 'Direct', credentialSource: 'static' },
+      revision: 'a'.repeat(64),
+      sessionAllowedOrigins: ['https://panel.example.com'],
+    })
+    await editor.edit('fixture')
+    expect(editor.form.credentialSource).toBe('static')
+    expect(editor.staticAccessToken.value).toBe('')
+    editor.form.name = 'Renamed'
+    await editor.save()
+    const body = update.mock.calls[0]?.[1]
+    expect(body).toMatchObject({
+      credentialSource: 'static',
+      name: 'Renamed',
+      expectedRevision: 'a'.repeat(64),
+    })
+    expect(body).not.toHaveProperty('staticAccessToken')
+    wrapper.unmount()
+  })
+  it('switches an existing login account in place without submitting retained login fields', async () => {
+    const { editor, wrapper } = setup()
+    await editor.edit('fixture')
+    editor.form.credentialSource = 'static'
+    editor.form.allowedOrigins = ['https://panel.example.com']
+    editor.staticAccessToken.value = 'fixture-key'
+    await editor.save()
+    expect(update).toHaveBeenCalledExactlyOnceWith('fixture', {
+      name: 'Panel',
+      credentialSource: 'static',
+      expectedRevision: 'a'.repeat(64),
+      staticAccessToken: 'fixture-key',
+      sessionAllowedOrigins: ['https://panel.example.com'],
+    })
+    wrapper.unmount()
+  })
   it('configures modern New API login and scoped refresh without model invocation keys', async () => {
     const { editor, wrapper } = setup()
     editor.create()

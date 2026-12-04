@@ -444,7 +444,8 @@ class MyAxios {
         resolve(response)
         return response
       } catch (error) {
-        console.error(`[2FA Retry] Failed to retry request ${index + 1}:`, error)
+        // Axios errors may carry the original credential-bearing request body.
+        console.error(`[2FA Retry] Failed to retry request ${index + 1}`)
         reject(error)
         return null
       }

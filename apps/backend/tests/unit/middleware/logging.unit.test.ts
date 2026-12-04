@@ -111,6 +111,13 @@ describe("loggingMiddleware response capture", () => {
     expect(aiLogRequestMock.mock.calls[0][3]).toBeGreaterThanOrEqual(0);
   });
 
+  it("redacts Relay query strings from error level application logs", async () => {
+    await request(createTestApp()).get("/relay/proxy/test?key=relay-secret&token=another-secret").expect(500);
+    expect(loggerMock.http).toHaveBeenCalled();
+    expect(JSON.stringify(loggerMock.http.mock.calls)).not.toContain("relay-secret");
+    expect(JSON.stringify(loggerMock.http.mock.calls)).not.toContain("another-secret");
+  });
+
   it("still captures small non-relay response bodies", async () => {
     const app = createTestApp();
 

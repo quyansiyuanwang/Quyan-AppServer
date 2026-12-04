@@ -122,6 +122,24 @@ afterEach(async () => {
   await prisma.group.deleteMany({ where: { id: groupId } });
 });
 describe("probe account update authorization", () => {
+  it("retains the account identity and requires a current revision when replacing a static credential", async () => {
+    const login = await update();
+    const { revision } = await service.getEditor(login.id, request());
+    const body = {
+      name: login.name,
+      credentialSource: "static" as const,
+      staticAccessToken: "fixture-static-private",
+      sessionAllowedOrigins: ["https://panel.example.test"],
+      expectedRevision: revision,
+    };
+    expect(await update(login.id, body)).toMatchObject({ id: login.id, credentialSource: "static" });
+    await expect(update(login.id, body)).rejects.toMatchObject({ statusCode: 409 });
+    const editor = await service.getEditor(login.id, request());
+    expect(editor.account.credentialSource).toBe("static");
+    expect(editor.sessionAllowedOrigins).toEqual(body.sessionAllowedOrigins);
+    expect(JSON.stringify(editor)).not.toContain(body.staticAccessToken);
+  });
+
   it("updates only the target and returns no credentials or login workflow", async () => {
     const redis = vi.spyOn(RedisService.getInstance(), "delete").mockResolvedValue(1);
     const result = await update();
@@ -242,7 +260,7 @@ describe("probe account update authorization", () => {
       ...input(),
       credentials: undefined,
       expectedRevision: editor.revision,
-      loginWorkflow: editor.loginWorkflow,
+      loginWorkflow: editor.loginWorkflow!,
       retainedFields: editor.retainedFields,
       credentialUpdates: { password: "fixture-replacement" },
     };

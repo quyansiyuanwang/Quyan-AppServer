@@ -6,7 +6,7 @@ import { CONFIG_KEYS } from "@/constant/config-keys";
 import { RelayTokenRepository } from "@/store/relay/relay-token.repository";
 import { RelayUsageRepository } from "@/store/relay/relay-usage.repository";
 import { RelayProxyRepository } from "@/store/relay/relay-proxy.repository";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import type { Express } from "express";
 import { Prisma } from "@prisma/client";
@@ -14,7 +14,11 @@ import { randomUUID } from "crypto";
 import { toCanonicalCredential } from "@quyan/shared";
 import { JWTAccessIns } from "@/util/auth";
 import { Permission } from "@/constant/permission";
-import { createApp } from "../../src/app";
+import { createApp, setupService } from "../../src/app";
+import { ChinaHolidayCalendarService } from "@/services/relay/china-holiday-calendar.service";
+import { RelayChannelProbeService } from "@/services/relay/relay-channel-probe.service";
+import { RelayChannelProviderSettlementSchedulerService } from "@/services/relay/relay-channel-provider-settlement-scheduler.service";
+import { DataLifecycleSchedulerService } from "@/services/system/data-lifecycle-scheduler.service";
 import { prisma } from "../../src/config/database";
 import { hashPassword } from "../../src/util/crypto";
 import {
@@ -123,6 +127,107 @@ describe("中转 AI 集成测试（插件化模拟上游）", () => {
       expect(canonicalQuota.body.data.allTimeSummary).toMatchObject({ requestCount: priorUsage + 2 });
       expect(canonicalQuota.body.data).toEqual(legacyQuota.body.data);
     }
+  });
+
+  it("relay node shares tokens, usage and charges with the relay-only app, without exposing management routes", async () => {
+    const originalRole = env.runtime.nodeRole;
+    let relayApp: Express;
+    try {
+      env.runtime.nodeRole = "relay";
+      relayApp = createApp();
+    } finally {
+      env.runtime.nodeRole = originalRole;
+    }
+
+    for (const pathname of [
+      "/docs",
+      "/docs/openapi.json",
+      "/v1/auth/login",
+      "/v1/system/server-log-files",
+      "/v2/relay/tokens/current/quota-summary",
+      "/relay/proxy-other/v1/models",
+    ]) {
+      expect((await request(relayApp).get(pathname)).status).toBe(404);
+    }
+    expect((await request(relayApp).post("/v1/auth/login").send({})).status).toBe(404);
+    expect((await request(app).get("/docs/openapi.json")).status).toBe(401); // The existing primary OpenAPI endpoint still authenticates.
+
+    const existingUsage = new Set(
+      (await prisma.relayUsage.findMany({ where: { relayTokenId: openaiRelayTokenId }, select: { id: true } })).map(
+        ({ id }) => id,
+      ),
+    );
+    const beforeUsage = await prisma.relayUsage.count({ where: { relayTokenId: openaiRelayTokenId } });
+    const beforeCharges = await prisma.balanceTransaction.count({ where: { userId: testUserId } });
+    const authorization = `Bearer ${openaiRelayTokenValue}`;
+    for (const [entry, stream] of [
+      [app, false],
+      [relayApp, true],
+    ] as const) {
+      const response = await request(entry)
+        .post("/relay/proxy/v1/chat/completions")
+        .set("Authorization", authorization)
+        .send({ model: openaiRelayModelId, stream, messages: [{ role: "user", content: "relay-node fixture" }] });
+      expect(response.status).toBe(200);
+      if (stream) {
+        expect(response.headers["content-type"]).toContain("text/event-stream");
+        expect(response.text).toContain("[DONE]");
+      }
+    }
+    await getLatestUsage(openaiRelayTokenId, beforeUsage + 2);
+    await getLatestBalanceTransaction(testUserId, beforeCharges + 2);
+    const usage = await prisma.relayUsage.findMany({
+      where: { relayTokenId: openaiRelayTokenId, id: { notIn: [...existingUsage] } },
+    });
+    expect(usage.map(({ isStreaming }) => isStreaming).sort()).toEqual([false, true]);
+    const charges = await prisma.balanceTransaction.findMany({
+      where: { userId: testUserId, type: "api_usage", relatedId: { in: usage.map(({ id }) => id) } },
+    });
+    expect(charges.map(({ relatedId }) => relatedId).sort()).toEqual(usage.map(({ id }) => id).sort());
+    for (const entry of [app, relayApp]) {
+      const quota = await request(entry).get("/relay/proxy/v2/usage").set("Authorization", authorization);
+      expect(quota.status).toBe(200);
+      expect(quota.body.data.allTimeSummary.requestCount).toBe(beforeUsage + 2);
+    }
+  });
+
+  it("relay node starts required calendar refresh but not primary-only schedulers", async () => {
+    const originalRole = env.runtime.nodeRole;
+    const calendarStart = vi.spyOn(ChinaHolidayCalendarService.prototype, "start").mockImplementation(() => {});
+    const calendarStop = vi.spyOn(ChinaHolidayCalendarService.prototype, "stop").mockResolvedValue(undefined);
+    const primaryStarts = [
+      vi.spyOn(RelayChannelProbeService.prototype, "start").mockImplementation(() => {}),
+      vi.spyOn(RelayChannelProviderSettlementSchedulerService.prototype, "start").mockImplementation(() => {}),
+      vi.spyOn(DataLifecycleSchedulerService.prototype, "start").mockImplementation(() => {}),
+    ];
+    try {
+      env.runtime.nodeRole = "relay";
+      const stop = setupService();
+      await stop();
+      expect(calendarStart).toHaveBeenCalledOnce();
+      expect(calendarStop).toHaveBeenCalledOnce();
+      for (const start of primaryStarts) expect(start).not.toHaveBeenCalled();
+    } finally {
+      env.runtime.nodeRole = originalRole;
+      for (const spy of [calendarStart, calendarStop, ...primaryStarts]) spy.mockRestore();
+    }
+  });
+
+  it("relay node does not persist Gemini query or credential headers in generic API logs", async () => {
+    const response = await request(app)
+      .post(
+        "/relay/proxy/v1beta/models/credential-log-fixture:generateContent?key=fixture-query-token&other=fixture-query-data",
+      )
+      .set("x-goog-api-key", "fixture-header-token")
+      .set("Referer", "https://relay.example.test/?key=fixture-referer-token")
+      .send({ contents: [] });
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    const requestId = String(response.headers["x-request-id"]);
+    apiLogRequestIds.push(requestId);
+    const log = await getApiLogByRequestId(requestId);
+    expect(log).not.toBeNull();
+    expect(log?.queryParams).toBeNull();
+    expect(JSON.stringify(log)).not.toMatch(/fixture-(?:header-token|query-token|query-data|referer-token)/);
   });
 
   const getLatestBalanceTransaction = async (userId: string, expectedCount: number) => {

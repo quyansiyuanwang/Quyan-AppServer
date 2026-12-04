@@ -1,6 +1,6 @@
 # System logs
 
-Use **System Logs** in the core management site to investigate API requests and server runtime problems. **Request Logs** contains collected API requests and statistics. **Server Logs** reads files in the current server's log directory. Access to the two tabs is separate.
+Use **System Logs** in the core management site to investigate API requests and server runtime problems. **Request Logs** contains collected API requests and statistics. **Server Logs** reads files in the deployment log directory. Access to the two tabs is separate.
 
 For business audit events, see [Business logs]({{DOCS_BASE_URL}}/en/business-logs). For inference-content investigations, see [AI request logs]({{DOCS_BASE_URL}}/en/ai-request-logs).
 
@@ -57,6 +57,8 @@ General API logs do not guarantee complete traffic coverage. Successful high-fre
 Writes have a short delay, and write failures or buffer pressure can lose records. If a request is missing, check time, authorization, capture scope and dedicated logs before concluding it did not happen. This page queries the current log store; check archived records in [Data archiving and cleanup]({{DOCS_BASE_URL}}/en/data-lifecycle).
 
 ## Read server log files
+
+When shared logging is enabled, this list includes application logs from multiple nodes. The node identifier appears in the filename. Compressed files, rotated segments, and legacy filenames are supported. Local reverse-proxy and process-manager logs are not listed. Permissions still apply file by file; a filename-scoped policy must allow the files you need.
 
 1. Open **Server Logs** and select Combined Log or Error Log. Files sort by modification time, newest first. The page automatically loads the selected file, or the first available file.
 2. Select the relevant file. Compressed `.log.gz` files can be read directly in the page without downloading and extracting them.

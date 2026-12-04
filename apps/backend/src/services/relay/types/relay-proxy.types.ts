@@ -110,6 +110,7 @@ export interface RelayUpstreamRequestContext {
   headers: Record<string, unknown>;
   convertedBody: unknown;
   bodyBuffer?: Buffer;
+  bodyPayload?: import("@/services/infrastructure/relay-payload-store").RelayPayload;
   requestFormat: RelayRequestFormat;
   requestAgents?: RelayUpstreamAgents;
 }

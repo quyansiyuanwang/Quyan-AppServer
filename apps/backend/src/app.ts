@@ -1,6 +1,7 @@
 import { getAIResourceConfig } from "@/services/infrastructure/ai-resource-config.service";
 import { aiResourceGuard } from "./middleware/ai-resource-guard";
-import { isRelayProxyPath, relayJsonBodyParser } from "./middleware/relay-body-parser";
+import { isRelayProxyPath, relayJsonBodyParser, relayPayloadBodyParser } from "./middleware/relay-body-parser";
+import { relayStoredRequest } from "./util/relay/relay-request-payload";
 import { ChinaHolidayCalendarService } from "./services/relay/china-holiday-calendar.service";
 import express from "express";
 import type { TypedRequest } from "@/types/express";
@@ -56,6 +57,11 @@ export function createApp() {
   // Scope even unauthenticated/failed requests; authentication enriches this same request in place.
   app.use((request, _response, next) => runWithRequestContext(request as TypedRequest, next));
   app.use(requestIdMiddleware);
+  if (env.runtime.nodeRole === "relay")
+    app.use((req, res, next) => {
+      if (isRelayProxyPath(req.path)) return next();
+      sendRouteNotFound(req, res);
+    });
   app.use(earlyAIRequestAuditMiddleware);
 
   // Keep Swagger's existing inline assets working; CSP can be introduced separately
@@ -94,7 +100,7 @@ export function createApp() {
     if (contentLengthBytes !== null && contentLengthBytes >= LARGE_REQUEST_LOG_THRESHOLD_BYTES)
       logger.info("Large request received", {
         method: req.method,
-        path: req.originalUrl || req.url,
+        path: isRelayProxyPath(req.path.toLowerCase()) ? req.path : req.originalUrl || req.url,
         contentLengthBytes,
         contentType: req.headers["content-type"],
         ip: req.ip || req.socket.remoteAddress,
@@ -125,11 +131,14 @@ export function createApp() {
 
   // Keep multipart relay uploads bounded. Large image payloads can otherwise monopolize
   // memory and bandwidth on small instances before route-level guards run.
+  app.use(relayPayloadBodyParser);
   app.use("/relay/proxy", (req, res, next) =>
-    express.raw({
-      type: ["multipart/form-data"],
-      limit: `${getAIResourceConfig().relay.resourceGuard.multipartBodyLimitMb}mb`,
-    })(req, res, next),
+    relayStoredRequest(req)
+      ? next()
+      : express.raw({
+          type: ["multipart/form-data"],
+          limit: `${getAIResourceConfig().relay.resourceGuard.multipartBodyLimitMb}mb`,
+        })(req, res, next),
   );
   app.use(relayJsonBodyParser);
   app.use(
@@ -142,10 +151,14 @@ export function createApp() {
   const jsonParser = express.json({ limit: `${requestSizeLimitConfig.jsonBodyLimitMb}mb` });
   const formParser = express.urlencoded({ extended: true, limit: `${requestSizeLimitConfig.urlencodedBodyLimitMb}mb` });
   app.use((req, res, next) =>
-    isRelayProxyPath(req.path) && Buffer.isBuffer(req.body) ? next() : jsonParser(req, res, next),
+    isRelayProxyPath(req.path) && (Buffer.isBuffer(req.body) || relayStoredRequest(req))
+      ? next()
+      : jsonParser(req, res, next),
   );
   app.use((req, res, next) =>
-    isRelayProxyPath(req.path) && Buffer.isBuffer(req.body) ? next() : formParser(req, res, next),
+    isRelayProxyPath(req.path) && (Buffer.isBuffer(req.body) || relayStoredRequest(req))
+      ? next()
+      : formParser(req, res, next),
   );
   // Trust only the explicitly configured number of reverse-proxy hops.
   // The default (0) prevents client-controlled forwarding headers from affecting req.ip.
@@ -238,31 +251,34 @@ export function createApp() {
   // 注册所有 TSOA 生成的路由（包括 auth, user, docs/openapi.json 等）
   // 必须在 Swagger UI 之前注册，以便 /docs/openapi.json 能正常工作
   RegisterRoutes(app);
-  registerSwaggerUi(app);
-
-  // Catch-all for 404
-  app.use((req, res) => {
-    sendApplicationError(
-      res,
-      {
-        statusCode: HttpStatusCode.NotFound,
-        code: CustomCode.NOT_FOUND,
-        descriptor: { key: "errors.notFound" },
-      },
-      req,
-    );
-  });
+  if (env.runtime.nodeRole !== "relay") registerSwaggerUi(app);
+  app.use(sendRouteNotFound);
 
   app.use(exceptionMiddleware);
 
   return app;
 }
 
-export function setupService() {
-  // 在这里执行任何必要的服务初始化，例如数据库连接、缓存设置等
+function sendRouteNotFound(req: express.Request, res: express.Response): void {
+  sendApplicationError(
+    res,
+    {
+      statusCode: HttpStatusCode.NotFound,
+      code: CustomCode.NOT_FOUND,
+      descriptor: { key: "errors.notFound" },
+    },
+    req,
+  );
+}
+
+export function setupService(): () => Promise<void> {
   logger.info("Initializing services...");
+  RedisService.getInstance();
+  const calendar = ChinaHolidayCalendarService.getInstance();
+  calendar.start();
+  if (env.runtime.nodeRole === "relay") return () => calendar.stop();
+
   SystemService.getInstance(); // init for uptime
-  RedisService.getInstance(); // init Redis connection
 
   // 验证系统 OAuth 客户端（仅验证不创建）
   import("./services/users/oauth-client-bootstrap.service")
@@ -275,12 +291,18 @@ export function setupService() {
     })
     .catch((error) => logger.error("Failed to load OAuth client bootstrap service", { error }));
 
-  DeveloperMonitorSchedulerService.getInstance().start();
-  RelayChannelProbeService.getInstance().start();
-  RelayProbeRoundSchedulerService.getInstance().start();
-  RelayChannelProviderSettlementSchedulerService.getInstance().start();
-  DataLifecycleSchedulerService.getInstance().start();
-  CarpoolExpirationSchedulerService.getInstance().start();
-  AlipayRecoverySchedulerService.getInstance().start();
-  ChinaHolidayCalendarService.getInstance().start();
+  const schedulers = [
+    DeveloperMonitorSchedulerService.getInstance(),
+    RelayChannelProbeService.getInstance(),
+    RelayProbeRoundSchedulerService.getInstance(),
+    RelayChannelProviderSettlementSchedulerService.getInstance(),
+    DataLifecycleSchedulerService.getInstance(),
+    CarpoolExpirationSchedulerService.getInstance(),
+    AlipayRecoverySchedulerService.getInstance(),
+  ];
+  for (const scheduler of schedulers) scheduler.start();
+  return async () => {
+    for (const scheduler of schedulers) scheduler.stop();
+    await calendar.stop();
+  };
 }

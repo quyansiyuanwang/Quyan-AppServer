@@ -25,6 +25,8 @@ Open **API documentation → API endpoints** and copy the deployment's **Univers
 
 Relay, backend, management, and identity sites can use separate domains. Clients may append `/v1` themselves; check their base-address requirements to avoid duplicate paths. Replace `https://relay.example.com`, `<relay_token>`, and model IDs below before running. Commands use Bash-style line continuation and quoting.
 
+If your deployment operator publishes an additional HTTPS relay address, change only the Base URL in your AI client and keep the same Relay Token. Entrypoints in the same deployment share token quota, balance, and usage history. The management console address and default relay address stay the same. If the additional address is unavailable, manually switch back to the original one; there is no automatic failover.
+
 ## Step 3: Check Chat Completions models
 
 ```bash

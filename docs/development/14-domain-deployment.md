@@ -75,7 +75,7 @@ server {
 
 不得使用 `location /relay/` 或 `location /services` 代理到后端。`/relay/tokens`、`/relay/settings` 和 `/services` 分别是 AI 控制台、AI 运营站和开发者运营站的页面路径；错误地代理它们会直接显示后端 JSON，例如 `Resource not found` 或“旧 DeveloperProject API 已停用”。修改后执行 `nginx -t`，再 reload，并在每个 SPA hostname 上直接刷新一个深链验证 fallback。
 
-`api.qysyw.example` 是纯后端虚拟主机。`ai.qysyw.example` 只转发 Relay 路径到 `api.qysyw.example/relay/proxy/*`；它不提供 SPA 静态资源。两个网关都必须透传 `Host`、`X-Forwarded-Proto` 和真实客户端 IP；后端的 `TRUST_PROXY_HOPS` 必须等于实际可信反代层数。
+`api.qysyw.example` 是纯后端虚拟主机。`ai.qysyw.example` 只转发 Relay 路径到 `api.qysyw.example/relay/proxy/*`；它不提供 SPA 静态资源。也可以增设[独立的 Relay 域名与节点](./17-relay-node-deployment.md)，不修改默认地址，用户自行在客户端选择。两个网关都必须透传 `Host`、`X-Forwarded-Proto` 和真实客户端 IP；后端的 `TRUST_PROXY_HOPS` 必须等于实际可信反代层数。
 
 ## 4. 后端 Cookie 与 CORS
 

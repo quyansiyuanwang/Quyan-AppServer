@@ -50309,6 +50309,38 @@
 									"jsonBodyLimitMb"
 								],
 								"type": "object"
+							},
+							"payloadStorage": {
+								"properties": {
+									"maxFiles": {
+										"type": "number",
+										"format": "double"
+									},
+									"minFreeDiskBytes": {
+										"type": "number",
+										"format": "double"
+									},
+									"diskBudgetBytes": {
+										"type": "number",
+										"format": "double"
+									},
+									"memoryBudgetBytes": {
+										"type": "number",
+										"format": "double"
+									},
+									"memoryThresholdBytes": {
+										"type": "number",
+										"format": "double"
+									}
+								},
+								"required": [
+									"maxFiles",
+									"minFreeDiskBytes",
+									"diskBudgetBytes",
+									"memoryBudgetBytes",
+									"memoryThresholdBytes"
+								],
+								"type": "object"
 							}
 						},
 						"required": [
@@ -62323,6 +62355,13 @@
 				"type": "object",
 				"additionalProperties": false
 			},
+			"RelayProbeAccountCredentialSource": {
+				"type": "string",
+				"enum": [
+					"login",
+					"static"
+				]
+			},
 			"RelayProbeAccountExpiryMode": {
 				"type": "string",
 				"enum": [
@@ -62339,6 +62378,9 @@
 					},
 					"name": {
 						"type": "string"
+					},
+					"credentialSource": {
+						"$ref": "#/components/schemas/RelayProbeAccountCredentialSource"
 					},
 					"tokenPath": {
 						"type": "string"
@@ -62375,9 +62417,6 @@
 				"required": [
 					"id",
 					"name",
-					"tokenPath",
-					"fallbackTtlSeconds",
-					"minLoginIntervalSeconds",
 					"cached",
 					"hasCredentials"
 				],
@@ -62540,7 +62579,6 @@
 				"required": [
 					"account",
 					"revision",
-					"loginWorkflow",
 					"retainedFields",
 					"credentialNames",
 					"requiredCredentialNames"
@@ -62548,8 +62586,15 @@
 				"type": "object",
 				"additionalProperties": false
 			},
-			"SaveRelayChannelProbeAccountRequest": {
+			"SaveRelayProbeLoginAccountRequest": {
 				"properties": {
+					"credentialSource": {
+						"type": "string",
+						"enum": [
+							"login"
+						],
+						"nullable": false
+					},
 					"name": {
 						"type": "string"
 					},
@@ -62643,6 +62688,50 @@
 				],
 				"type": "object",
 				"additionalProperties": false
+			},
+			"SaveRelayProbeStaticAccountRequest": {
+				"properties": {
+					"credentialSource": {
+						"type": "string",
+						"enum": [
+							"static"
+						],
+						"nullable": false
+					},
+					"name": {
+						"type": "string"
+					},
+					"staticAccessToken": {
+						"type": "string",
+						"description": "Write-only. Omit when updating a static account to keep its existing key."
+					},
+					"sessionAllowedOrigins": {
+						"items": {
+							"type": "string"
+						},
+						"type": "array"
+					},
+					"expectedRevision": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"credentialSource",
+					"name",
+					"sessionAllowedOrigins"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"SaveRelayChannelProbeAccountRequest": {
+				"anyOf": [
+					{
+						"$ref": "#/components/schemas/SaveRelayProbeLoginAccountRequest"
+					},
+					{
+						"$ref": "#/components/schemas/SaveRelayProbeStaticAccountRequest"
+					}
+				]
 			},
 			"ConfigureRelayChannelProbeTargetsResponse": {
 				"properties": {

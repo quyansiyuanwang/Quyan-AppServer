@@ -24,6 +24,7 @@
 | [14-domain-deployment.md](./14-domain-deployment.md)       | 多域名、反代、Cookie 与 CORS 运维部署                         |
 | [15-cli.md](./15-cli.md)                                   | Quyan CLI 架构、凭证边界与验证                                |
 | [16-local-development.md](./16-local-development.md)       | 本地启动模式、免特权 localhost、setup/doctor 与故障排查       |
+| [17-relay-node-deployment.md](./17-relay-node-deployment.md) | 独立 Relay 节点：WireGuard、共享 MySQL/Redis/NFS、验收与回滚 |
 
 ## 专题审计
 

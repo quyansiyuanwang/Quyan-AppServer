@@ -124,6 +124,8 @@ Relay JSON request capacity affects model forwarding endpoints, including ordina
 
 Per-user concurrency, queue enablement and timeout, upstream stream timeout, preflight buffering, pricing and channel retry rules remain in Relay settings or channel configuration. Global and per-user concurrency limits both apply; increasing one does not remove the other. Reverse proxies and upstream services can enforce lower limits of their own.
 
+The global queue defaults to 16 waiting requests and a 40-second timeout; saved management settings and explicit deployment settings take precedence. When concurrency is exhausted or RSS reaches the high watermark, new requests enter the same bounded queue without reading their bodies. After memory protection activates, waiting work resumes only when RSS drops to the resume watermark. A queue size of 0, a full queue or a queue timeout still returns 429 with a `Retry-After` hint. Admission runs before authentication and body parsing, so these failed audit records may lack user, token and model information. Account for available host memory and other services before adjusting memory watermarks.
+
 Restore defaults replaces the complete draft with server suggestions; saving is still required. Reload replaces the draft with current effective values. Saving submits all AI resource groups and then reloads automatically. If the subsequent read fails, check server state before saving again.
 
 Running requests keep their content budgets; lowering concurrency does not terminate them. Other processes normally attempt to refresh every five seconds and retain old values on read failure; this is not a guarantee that all processes update within five seconds. A context count of 0 disables only the count limit; byte and database limits remain. When legacy environment values are detected, management configuration takes precedence after the first save.
@@ -141,6 +143,14 @@ The backend caches calculations used by model mapping channel options. After a c
 Deployment administrators can set `RELAY_CATALOG_CACHE_RECOMPUTE_ON_WRITE=true` in the backend `.env` to recalculate existing cache entries after a successful write, reducing calculation time on later reads. The default is `false`; only `true` and `false` are accepted. Eager recalculation increases write latency and database load. A recalculation failure does not fail an already committed change; a later read recalculates the entry.
 
 Change this setting through the deployment environment and restart all backend processes. Each process has its own cache. Other processes validate cached calculations against current database data on their next read and do not reuse results from an older data revision.
+
+## Relay payload disk spooling
+
+Deployment administrators can enable hybrid relay payload storage. Small bodies stay in memory; bodies exceeding the per-payload threshold or process memory budget use a private disk directory. Temporary files are removed after completion, failure or disconnect. Existing memory storage remains the default; changing the deployment mode or directory requires a restart.
+
+The **Relay and probes** group adds the spill threshold, process memory budget, process disk budget, minimum free disk reserve and temporary file limit. They support the existing dynamic save flow. Defaults are 256 KB, 8 MB, 512 MB, 2048 MB and 256 files respectively. Budgets apply per backend process, so account for all workers. Lowering a budget does not delete active files.
+
+Large image uploads and non-stream responses can read from disk. Non-stream responses still finish receiving and validation before success is sent. Content safety and protocol conversion retain existing behavior; some compatibility paths temporarily read a complete body, so memory watermarks and concurrency protection remain necessary. Disk space, file-count or I/O failures return 503 before response headers and may be retried later. Body size limits still return 413. Large audit bodies are explicitly marked truncated. Spooling does not change cached-token accounting or pricing rules.
 
 ## Related pages
 

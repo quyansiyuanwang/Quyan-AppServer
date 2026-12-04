@@ -2550,6 +2550,17 @@ const en = {
     probeAccountHelp:
       'Login and cached sessions are server-side only. Channels and pool members may share an account; login cooldown is enforced, and tokens and credentials are never returned.',
     probeAccountAdd: 'Add account',
+    probeAccountSource: 'Credential source',
+    probeAccountLoginSource: 'Login request',
+    probeAccountStaticSource: 'Enter an Access Key',
+    probeStaticKeyHelp:
+      'For balance queries only. Reference this key as {token} in the balance workflow. The channel API key is unchanged.',
+    probeAccountSwitchStatic:
+      'Bindings are preserved. Before switching, update any balance workflow that relies on other login response fields to use only {token}.',
+    probeAccountSwitchLogin:
+      'Bindings are preserved. The saved Access Key will no longer be used; enter the full login configuration.',
+    probeStaticOriginsRequired:
+      'Enter at least one HTTPS origin (host and optional port, no path).',
     probeAccountSavedValue: 'Saved; leave blank to retain, enter a value to replace',
     probeAccountRetainHelp:
       'Saved secrets are hidden. Leave saved fields blank to retain them, or enter replacements. Reopen the editor if another operation changes the account.',
