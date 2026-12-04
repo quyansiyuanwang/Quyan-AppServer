@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Request } from "express";
 import { prisma } from "@/config/database";
 import { OAuthDeviceService, hashDeviceCredential } from "@/services/oauth/oauth-device.service";
@@ -17,6 +17,8 @@ const oauth = OAuthAuthorizationService.getInstance();
 let userId: string;
 let clientId: string;
 const request = { headers: {} } as Request;
+const pkceVerifier = "fixture-android-pkce-verifier-with-sufficient-entropy";
+const pkceChallenge = createHash("sha256").update(pkceVerifier).digest("base64url");
 const newUser = () =>
   prisma.user.create({
     data: {
@@ -112,6 +114,62 @@ describe("OAuth device authorization and long-lived sessions", () => {
     const session = await prisma.oAuthDeviceSession.findFirstOrThrow();
     expect(session.idleExpiresAt.getTime() - Date.now()).toBeGreaterThan((policy.idleLifetimeSeconds - 5) * 1000);
     expect(JSON.stringify(await service.list(userId, 1, 20))).not.toContain(tokens.refresh_token);
+  });
+  it("creates one revocable device session from an Android PKCE authorization code", async () => {
+    await prisma.oAuthClient.deleteMany({ where: { clientId: SYSTEM_OAUTH_CLIENTS.ANDROID.clientId } });
+    const android = await prisma.oAuthClient.create({
+      data: {
+        userId,
+        clientId: SYSTEM_OAUTH_CLIENTS.ANDROID.clientId,
+        name: SYSTEM_OAUTH_CLIENTS.ANDROID.name,
+        clientType: "public",
+        reviewStatus: "approved",
+        isSystemClient: true,
+        isPkceRequired: true,
+        grantTypes: [...SYSTEM_OAUTH_CLIENTS.ANDROID.grantTypes],
+        redirectUris: ["https://auth.example.test/oauth/android/callback"],
+        scopes: ["profile"],
+        accessTokenLifetime: 3600,
+        refreshTokenLifetime: 604800,
+      },
+    });
+    const authorize = {
+      response_type: "code" as const,
+      client_id: android.clientId,
+      redirect_uri: "https://auth.example.test/oauth/android/callback",
+      scope: "profile",
+      state: "fixture-state",
+      code_challenge: pkceChallenge,
+      code_challenge_method: "S256" as const,
+    };
+    await expect(
+      oauth.getAuthorizationPreview(userId, { ...authorize, code_challenge_method: "plain" }),
+    ).rejects.toMatchObject({ messageKey: "oauth.pkceS256Required" });
+    const decision = await oauth.decideAuthorization(userId, { ...authorize, approve: true });
+    const code = new URL(decision.redirectTo).searchParams.get("code");
+    expect(code).toBeTruthy();
+    const token = await oauth.exchangeToken(request, {
+      grant_type: "authorization_code",
+      client_id: android.clientId,
+      redirect_uri: authorize.redirect_uri,
+      code: code!,
+      code_verifier: pkceVerifier,
+    });
+    expect(token.expires_in).toBe(policy.accessLifetimeSeconds);
+    const session = await prisma.oAuthDeviceSession.findFirstOrThrow({ where: { userId, oauthClientId: android.id } });
+    expect(session.deviceName).toBe(SYSTEM_OAUTH_CLIENTS.ANDROID.name);
+    await expect(authenticate(token.access_token)).resolves.toMatchObject({ userId });
+    await expect(
+      oauth.exchangeToken(request, {
+        grant_type: "authorization_code",
+        client_id: android.clientId,
+        redirect_uri: authorize.redirect_uri,
+        code: code!,
+        code_verifier: pkceVerifier,
+      }),
+    ).rejects.toMatchObject({ error: "invalid_grant" });
+    await service.revoke(userId, session.id);
+    await expect(authenticate(token.access_token)).rejects.toMatchObject({ statusCode: 401 });
   });
   it("returns slow_down and persists the increased polling interval", async () => {
     const auth = await service.authorize({ client_id: "quyan-cli" });

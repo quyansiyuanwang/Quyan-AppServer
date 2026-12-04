@@ -151,7 +151,7 @@ export class OAuthDeviceService {
     const user = await this.repository.findUser(userId);
     if (user?.status !== 1) throw new OAuthProtocolError(400, "invalid_grant", "Account is unavailable");
   }
-  private async effectiveScopes(userId: string, snapshot: string[], client: OAuthClient) {
+  async effectiveScopes(userId: string, snapshot: string[], client: OAuthClient) {
     const grantable = new Set(
       (await oauthScopeService.listForUser(userId)).filter((s) => s.grantable).map((s) => s.scope),
     );
@@ -208,6 +208,9 @@ export class OAuthDeviceService {
         refreshTokenExpiresAt: new Date(now + policy.idleLifetimeSeconds * 1000),
       },
     };
+  }
+  createDeviceTokenPair(client: OAuthClient, userId: string, scopes: string[]) {
+    return this.tokenPair(client.id, userId, scopes);
   }
   async revokeByToken(clientId: string, rawToken: string) {
     const stored = await this.repository.findRefresh(hashDeviceCredential(rawToken));
