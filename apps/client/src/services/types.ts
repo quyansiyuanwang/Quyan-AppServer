@@ -38,3 +38,22 @@ export interface RelayTokenPage {
   page: number
   pageSize: number
 }
+
+export interface TwoFactorChallenge {
+  code: number
+  message: string
+  data?: {
+    challengeToken: string
+    expiresIn: number
+    method?: 'code' | 'email' | 'passkey'
+    purpose?: 'stepup' | 'disable2fa' | 'login'
+  }
+}
+
+export interface TwoFactorVerification {
+  access_token?: string
+  refresh_token?: string
+  expires_in?: number
+  oneTimeToken?: string
+  user?: { username?: string }
+}

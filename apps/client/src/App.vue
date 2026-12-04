@@ -93,7 +93,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, onUnmounted, reactive, ref } from 'vue'
 import { accountService, authService, relayService } from '@/services/api'
 import { openExternal } from '@/services/platform'
 import type { AccountOverview, DeviceLoginStart, RelayToken } from '@/services/types'
@@ -123,6 +123,20 @@ const initialize = async () => {
     error.value = String(cause)
   } finally {
     loading.value = false
+  }
+}
+
+let unlistenDeepLink: (() => void) | undefined
+
+const completePkce = async (callbackUrl: string) => {
+  busy.value = true
+  try {
+    applyAuth(await authService.completePkce(callbackUrl))
+    await Promise.all([loadOverview(), loadRelay()])
+  } catch (cause) {
+    error.value = String(cause)
+  } finally {
+    busy.value = false
   }
 }
 
@@ -197,12 +211,41 @@ const loadRelay = async () => {
     relayError.value = String(cause)
   }
 }
+const extractTwoFactorChallenge = (cause: unknown) => {
+  const message = String(cause)
+  try {
+    const value = JSON.parse(message) as {
+      code?: number
+      data?: { challengeToken?: string }
+    }
+    if (value.code === 1018 && value.data?.challengeToken) return value.data.challengeToken
+  } catch {
+    return null
+  }
+  return null
+}
+
+const completeTwoFactor = async (challengeToken: string) => {
+  const code = window.prompt('输入二次验证码')?.trim()
+  if (!code) return null
+  const verified = await relayService.verifyTwoFactor(challengeToken, code)
+  return verified.oneTimeToken || null
+}
+
 const createToken = async () => {
   const name = window.prompt('为新 Relay Token 命名')?.trim()
   if (!name) return
   busy.value = true
   try {
-    await relayService.create(name)
+    try {
+      await relayService.create(name)
+    } catch (cause) {
+      const challengeToken = extractTwoFactorChallenge(cause)
+      if (!challengeToken) throw cause
+      const oneTimeToken = await completeTwoFactor(challengeToken)
+      if (!oneTimeToken) throw new Error('二次验证已取消')
+      await relayService.create(name, oneTimeToken)
+    }
     await loadRelay()
   } catch (cause) {
     relayError.value = String(cause)
@@ -225,5 +268,17 @@ const signOut = async () => {
 }
 const formatNumber = (value: number) =>
   new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 4 }).format(value)
-onMounted(initialize)
+onMounted(async () => {
+  await initialize()
+  const pending = await authService.takeDeepLink().catch(() => null)
+  if (pending) await completePkce(pending)
+  if ('__TAURI_INTERNALS__' in window) {
+    const { listen } = await import('@tauri-apps/api/event')
+    unlistenDeepLink = await listen<string>('oauth-callback', (event) => {
+      void completePkce(event.payload)
+    })
+  }
+})
+
+onUnmounted(() => unlistenDeepLink?.())
 </script>
