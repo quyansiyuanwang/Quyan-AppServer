@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import type { Express } from "express";
 import { prisma } from "@/config/database";
+import { env } from "@/config/env";
 import { createApp } from "@/app";
 import { Permission } from "@/constant/permission";
 import { JWTAccessIns } from "@/util/auth";
@@ -9,6 +10,7 @@ import { hashPassword } from "@/util/crypto";
 import { withReplayProtection } from "../util/replay-protection-test-helper";
 
 describe("probe account management access", () => {
+  const originalMasterKey = env.relay.channelProbe.masterKey;
   let app: Express;
   const base = "/v1/relay-channel-probes/accounts";
   const groups: string[] = [];
@@ -17,6 +19,7 @@ describe("probe account management access", () => {
   let managerToken = "";
   const suffix = `${Date.now()}${Math.floor(Math.random() * 10_000)}`;
   beforeAll(async () => {
+    env.relay.channelProbe.masterKey = "fixture-probe-encryption-key".repeat(4);
     app = createApp();
     for (const [role, permissions] of [
       ["reader", [Permission.RELAY_CHANNEL_PROBE_READ]],
@@ -54,6 +57,7 @@ describe("probe account management access", () => {
     }
   });
   afterAll(async () => {
+    env.relay.channelProbe.masterKey = originalMasterKey;
     await prisma.relayChannelProbeAccount.deleteMany({ where: { name: `static_${suffix}` } });
     if (users.length) await prisma.user.deleteMany({ where: { id: { in: users } } });
     if (groups.length) await prisma.group.deleteMany({ where: { id: { in: groups } } });
