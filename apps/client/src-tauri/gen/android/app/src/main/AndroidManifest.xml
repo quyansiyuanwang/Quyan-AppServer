@@ -29,7 +29,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="auth.qysyw.test" android:pathPrefix="/oauth/android/callback" />
+                <data android:scheme="https" android:host="auth.qysyw.cn" android:pathPrefix="/oauth/android/callback" />
             </intent-filter>
         </activity>
 

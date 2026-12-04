@@ -192,9 +192,8 @@ const REFRESH_MARGIN_SECONDS: i64 = 30;
 
 #[cfg(any(target_os = "android", target_os = "ios", target_os = "macos"))]
 pub fn queue_deep_link(url: String) {
-    if url.starts_with("https://auth.qysyw.test/oauth/android/callback")
-        || configured_auth_base()
-            .is_some_and(|base| url.starts_with(&format!("{base}/oauth/android/callback")))
+    if configured_auth_base()
+        .is_some_and(|base| url.starts_with(&format!("{base}/oauth/android/callback")))
     {
         if let Ok(mut links) = DEEP_LINKS.lock() {
             links.push(url);
