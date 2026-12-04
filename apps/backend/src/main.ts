@@ -1,5 +1,10 @@
 import { AIResourceConfigService } from "./services/infrastructure/ai-resource-config.service";
 import { AIResourceService } from "./services/infrastructure/ai-resource.service";
+import {
+  relayPayloadStorageEnabled,
+  getRelayPayloadStore,
+  closeRelayPayloadStore,
+} from "./services/infrastructure/relay-payload.service";
 import { ChinaHolidayCalendarService } from "./services/relay/china-holiday-calendar.service";
 import { createApp, setupService } from "./app";
 import { disconnectDatabase } from "./config/database";
@@ -20,6 +25,7 @@ import { AgentRuntimeGateway } from "./services/agent/agent-runtime.gateway";
 
 async function startBackend() {
   await AIResourceConfigService.getInstance().start();
+  if (relayPayloadStorageEnabled()) await getRelayPayloadStore().start();
   const app = createApp();
   setupService();
   const port = env.runtime.port;
@@ -98,6 +104,7 @@ async function startBackend() {
       AIResourceService.getInstance().stop();
       AIResourceConfigService.getInstance().stop();
       await disposeRequestLogService();
+      await closeRelayPayloadStore();
       await RedisService.getInstance().close();
       await disconnectDatabase();
       logger.info("Graceful shutdown completed");

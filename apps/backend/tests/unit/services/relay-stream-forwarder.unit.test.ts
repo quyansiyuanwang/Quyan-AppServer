@@ -1,7 +1,12 @@
 import { env } from "@/config/env";
 import http from "node:http";
 import { EventEmitter } from "node:events";
-import { PassThrough } from "node:stream";
+import { PassThrough, Writable, Readable } from "node:stream";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { RelayPayloadStore, type RelayPayload } from "@/services/infrastructure/relay-payload-store";
+import { RELAY_PAYLOAD_DEFAULTS } from "@/config/relay-payload-policy";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RelayStreamForwarderService } from "@/services/relay/relay-stream-forwarder.service";
 import { AI_RESOURCE_DEFAULTS } from "@/config/ai-resource-policy";
@@ -25,6 +30,7 @@ function fixture(
     contentType?: string;
     contentLength?: number;
     bodyBuffer?: Buffer;
+    bodyPayload?: RelayPayload;
     query?: Record<string, unknown>;
     upstreamUrl?: string;
   } = {},
@@ -66,9 +72,19 @@ function fixture(
       response.emit("finish");
     }),
   });
-  const proxyRequest = Object.assign(new EventEmitter(), { write: vi.fn(), end: vi.fn(), destroy: vi.fn() });
+  const sent: Buffer[] = [];
+  const proxyRequest: any = options.bodyPayload
+    ? new Writable({
+        autoDestroy: false,
+        write(chunk, _encoding, callback) {
+          sent.push(Buffer.from(chunk));
+          callback();
+        },
+      })
+    : Object.assign(new EventEmitter(), { write: vi.fn(), end: vi.fn(), destroy: vi.fn() });
   vi.spyOn(http, "request").mockImplementation(((_opts: unknown, callback: (res: unknown) => void) => {
-    proxyRequest.end.mockImplementation(() => queueMicrotask(() => callback(upstream)));
+    if (options.bodyPayload) proxyRequest.once("finish", () => queueMicrotask(() => callback(upstream)));
+    else proxyRequest.end.mockImplementation(() => queueMicrotask(() => callback(upstream)));
     return proxyRequest;
   }) as any);
   const evaluation = (text: string) => ({
@@ -113,6 +129,7 @@ function fixture(
     timeMultiplier: 1,
     convertedBody: { model: "m", stream: true },
     bodyBuffer: options.bodyBuffer ?? Buffer.from('{"model":"m","stream":true}'),
+    bodyPayload: options.bodyPayload,
     requestFormat: options.gemini ? "gemini" : "openai-chat-completions",
     relayGlobalMultiplier: 1,
     channelMultiplier: 1,
@@ -132,11 +149,35 @@ function fixture(
     proxyRequest,
     response,
     output,
+    sent,
     host,
     start: () => new RelayStreamForwarderService().forward(params as any, host as any),
   };
 }
 describe("relay single-chain stream forwarding", () => {
+  it("streams a disk-backed request into the upstream and retains SSE usage accounting", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "relay-stream-test-"));
+    const store = new RelayPayloadStore(root, () => ({ ...RELAY_PAYLOAD_DEFAULTS, minFreeDiskBytes: 0 }));
+    const bytes = Buffer.from(
+      JSON.stringify({ model: "m", stream: true, messages: [{ role: "user", content: "x".repeat(400000) }] }),
+    );
+    const payload = await store.capture(Readable.from([bytes]), bytes.length);
+    try {
+      const f = fixture({ bodyPayload: payload });
+      const pending = f.start();
+      await vi.waitFor(() => expect(Buffer.concat(f.sent)).toEqual(bytes));
+      f.upstream.end(Buffer.concat([delta, usage, done]));
+      await expect(pending).resolves.toMatchObject({ handled: true, success: true });
+      expect(f.host.finalizeStreamUsage).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ requestTokens: 12, responseTokens: 3 }),
+      );
+    } finally {
+      await payload.release();
+      await store.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   it.each([false, true])(
     "preserves query parameters without forwarding caller credentials (Gemini: %s)",
     async (gemini) => {

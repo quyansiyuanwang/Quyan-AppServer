@@ -1,6 +1,7 @@
 import { getAIResourceConfig } from "@/services/infrastructure/ai-resource-config.service";
 import { aiResourceGuard } from "./middleware/ai-resource-guard";
-import { isRelayProxyPath, relayJsonBodyParser } from "./middleware/relay-body-parser";
+import { isRelayProxyPath, relayJsonBodyParser, relayPayloadBodyParser } from "./middleware/relay-body-parser";
+import { relayStoredRequest } from "./util/relay/relay-request-payload";
 import { ChinaHolidayCalendarService } from "./services/relay/china-holiday-calendar.service";
 import express from "express";
 import type { TypedRequest } from "@/types/express";
@@ -125,11 +126,14 @@ export function createApp() {
 
   // Keep multipart relay uploads bounded. Large image payloads can otherwise monopolize
   // memory and bandwidth on small instances before route-level guards run.
+  app.use(relayPayloadBodyParser);
   app.use("/relay/proxy", (req, res, next) =>
-    express.raw({
-      type: ["multipart/form-data"],
-      limit: `${getAIResourceConfig().relay.resourceGuard.multipartBodyLimitMb}mb`,
-    })(req, res, next),
+    relayStoredRequest(req)
+      ? next()
+      : express.raw({
+          type: ["multipart/form-data"],
+          limit: `${getAIResourceConfig().relay.resourceGuard.multipartBodyLimitMb}mb`,
+        })(req, res, next),
   );
   app.use(relayJsonBodyParser);
   app.use(
@@ -142,10 +146,14 @@ export function createApp() {
   const jsonParser = express.json({ limit: `${requestSizeLimitConfig.jsonBodyLimitMb}mb` });
   const formParser = express.urlencoded({ extended: true, limit: `${requestSizeLimitConfig.urlencodedBodyLimitMb}mb` });
   app.use((req, res, next) =>
-    isRelayProxyPath(req.path) && Buffer.isBuffer(req.body) ? next() : jsonParser(req, res, next),
+    isRelayProxyPath(req.path) && (Buffer.isBuffer(req.body) || relayStoredRequest(req))
+      ? next()
+      : jsonParser(req, res, next),
   );
   app.use((req, res, next) =>
-    isRelayProxyPath(req.path) && Buffer.isBuffer(req.body) ? next() : formParser(req, res, next),
+    isRelayProxyPath(req.path) && (Buffer.isBuffer(req.body) || relayStoredRequest(req))
+      ? next()
+      : formParser(req, res, next),
   );
   // Trust only the explicitly configured number of reverse-proxy hops.
   // The default (0) prevents client-controlled forwarding headers from affecting req.ip.

@@ -828,6 +828,7 @@ const en = {
     priorityUnique: "priority must be unique",
   },
   relayProxy: {
+    temporaryStorageUnavailable: "Temporary relay storage is unavailable. Please retry later.",
     aiCapacityExceeded: "AI server capacity is temporarily exhausted; please retry later",
     aiContentTooLarge: "AI content exceeds the configured resource limit",
     multipartModelRewriteFailed: "Unable to safely rewrite multipart model field",

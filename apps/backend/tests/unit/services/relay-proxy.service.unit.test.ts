@@ -9,6 +9,17 @@ import { RELAY_CHANNEL_STATUS } from "../../../src/constant/relay-channel";
 import { env } from "../../../src/config/env";
 import { GatewayTimeoutError, LockBackendUnavailableError, TooManyRequestsError } from "../../../src/util/errors";
 import { OperationType } from "../../../src/constant/operation-type";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import {
+  captureRelayPayload,
+  closeRelayPayloadStore,
+  releaseRelayPayload,
+  getRelayPayloadStore,
+} from "@/services/infrastructure/relay-payload.service";
+import { projectRelayJson, readRelayJson } from "@/util/relay/relay-payload-json";
+import { setRelayStoredRequest } from "@/util/relay/relay-request-payload";
 import type { ModelPricingDto } from "@/api/dto/relay/model-pricing.dto";
 
 vi.mock("axios", async (importOriginal) => {
@@ -376,6 +387,59 @@ const createService = (
 };
 
 describe("RelayProxyService failover", () => {
+  it("replays disk request bytes across failover and settles cached usage from a disk response", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "relay-forward-test-"));
+    const original = { ...env.relayPayloadStorage };
+    Object.assign(env.relayPayloadStorage, { mode: "hybrid", directory });
+    const { service, contentSafetyService, usageChargeService } = createService();
+    Object.assign(contentSafetyService, { requiresBody: vi.fn().mockResolvedValue(false) });
+    let ingress: Awaited<ReturnType<typeof captureRelayPayload>> | undefined;
+    let output: Awaited<ReturnType<typeof captureRelayPayload>> | undefined;
+    try {
+      const request = createRequest();
+      const body = JSON.stringify({ model: "gpt-4o-mini", messages: [{ role: "user", content: "a".repeat(400000) }] });
+      ingress = await captureRelayPayload(Readable.from([Buffer.from(body)]), 1024 * 1024);
+      const projection = await projectRelayJson(ingress, ["model", "stream", "stream_options"]);
+      setRelayStoredRequest(request, ingress, projection);
+      request.body = projection.fields as any;
+      const sent: string[] = [];
+      axiosMock.mockImplementation(async (options: any) => {
+        const chunks = [];
+        for await (const chunk of options.data) chunks.push(Buffer.from(chunk));
+        sent.push(Buffer.concat(chunks).toString());
+        return {
+          status: sent.length === 1 ? 503 : 200,
+          headers: { "content-type": "application/json" },
+          data: Readable.from([
+            Buffer.from(
+              sent.length === 1
+                ? '{"error":{"message":"unavailable"}}'
+                : JSON.stringify({
+                    result: "x".repeat(400000),
+                    usage: { prompt_tokens: 100, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 80 } },
+                  }),
+            ),
+          ]),
+        } as any;
+      });
+      const result = await service.forwardRequest(createRelayToken(), request);
+      output = result.rawPayload;
+      expect(sent).toEqual([body, body]);
+      expect(output?.onDisk).toBe(true);
+      expect((await readRelayJson(output!)).result.length).toBe(400000);
+      expect(usageChargeService.chargeUsage).toHaveBeenCalledWith(
+        expect.objectContaining({ requestTokens: 100, responseTokens: 20, cacheReadTokens: 80 }),
+      );
+      expect(contentSafetyService.evaluate).toHaveBeenCalledTimes(1); // error response keeps the inspection path
+    } finally {
+      await releaseRelayPayload(output);
+      await releaseRelayPayload(ingress);
+      expect(getRelayPayloadStore().snapshot()).toMatchObject({ files: 0, memoryBytes: 0, diskBytes: 0 });
+      await closeRelayPayloadStore();
+      Object.assign(env.relayPayloadStorage, original);
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
   it("rejects known oversized non-stream responses without reading, failover or charging", async () => {
     const { service, usageChargeService } = createService();
     const upstream = new Readable({

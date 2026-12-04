@@ -4,6 +4,7 @@ import { z } from "zod";
 import { buildAiResourcesConfig, buildChatResourceConfig, buildAiRequestLogConfig } from "./env/ai-resources";
 import type { AIResourceSettingsDto, AIResourceFieldDto } from "@/api/dto/system/ai-resources.dto";
 import { deepFreeze } from "./env/common";
+import { RELAY_PAYLOAD_DEFAULTS } from "./relay-payload-policy";
 const positive = z.number().int().min(1).max(2147483647);
 const capacity = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 const nonnegative = z.number().int().min(0).max(2147483647);
@@ -15,6 +16,7 @@ export const AI_RESOURCE_DEFAULTS: AIResourceSettingsDto = deepFreeze({
   chat: buildChatResourceConfig({}),
   aiRequestLog: buildAiRequestLogConfig({}),
   relay: {
+    payloadStorage: { ...RELAY_PAYLOAD_DEFAULTS },
     resourceGuard: buildRelayConfig({}).resourceGuard,
     channelProbe: { maxConcurrency: buildRelayConfig({}).channelProbe.maxConcurrency },
   },
@@ -77,6 +79,16 @@ export const aiResourceSettingsSchema = z
       .strict(),
     relay: z
       .object({
+        payloadStorage: z
+          .object({
+            memoryThresholdBytes: capacity,
+            memoryBudgetBytes: capacity,
+            diskBudgetBytes: capacity,
+            minFreeDiskBytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+            maxFiles: positive,
+          })
+          .strict()
+          .default(RELAY_PAYLOAD_DEFAULTS),
         resourceGuard: z
           .object({
             jsonBodyLimitMb: positive.default(AI_RESOURCE_DEFAULTS.relay.resourceGuard.jsonBodyLimitMb),
@@ -99,6 +111,8 @@ export const aiResourceSettingsSchema = z
     if (value.aiResources.memory.resumeWatermarkBytes >= value.aiResources.memory.highWatermarkBytes)
       ctx.addIssue({ code: "custom", message: "RSS resume must be below the high watermark" });
     const http = value.aiResources.http;
+    if (value.relay.payloadStorage.memoryThresholdBytes > value.relay.payloadStorage.memoryBudgetBytes)
+      ctx.addIssue({ code: "custom", message: "Payload memory threshold must not exceed its total budget" });
     if (http.maxFreeSockets > http.maxSockets || http.maxSockets > http.maxTotalSockets)
       ctx.addIssue({ code: "custom", message: "Sockets require free <= per-host <= total" });
   });
@@ -121,6 +135,19 @@ const field = (
   max: Math.floor((scale > 1 ? Number.MAX_SAFE_INTEGER : 2147483647) / scale),
 });
 export const AI_RESOURCE_FIELDS: AIResourceFieldDto[] = [
+  field("relay.payloadStorage.memoryThresholdBytes", "relay", "正文落盘阈值", "Payload spill threshold", "KB", 1024),
+  field("relay.payloadStorage.memoryBudgetBytes", "relay", "正文内存总预算", "Payload memory budget", "MB", 1048576),
+  field("relay.payloadStorage.diskBudgetBytes", "relay", "正文磁盘总预算", "Payload disk budget", "MB", 1048576),
+  field(
+    "relay.payloadStorage.minFreeDiskBytes",
+    "relay",
+    "磁盘最小剩余空间",
+    "Minimum free disk space",
+    "MB",
+    1048576,
+    0,
+  ),
+  field("relay.payloadStorage.maxFiles", "relay", "正文临时文件上限", "Payload file limit"),
   field("aiResources.maxActiveRequests", "admission", "AI 执行并发", "Active AI requests"),
   field(
     "aiResources.maxQueuedRequests",

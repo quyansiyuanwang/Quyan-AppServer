@@ -47,12 +47,14 @@ describe("dynamic AI resources", () => {
     delete previous.aiResources.http.socketTimeoutMs;
     delete previous.relay.resourceGuard.jsonBodyLimitMb;
     delete previous.relay.resourceGuard.downstreamIdleTimeoutMs;
+    delete previous.relay.payloadStorage;
     const parsed = service.parse(JSON.stringify(previous));
     expect(parsed.aiResources.maxActiveRequests).toBe(12);
     expect(parsed.aiResources.http.keepAliveMsecs).toBe(env.aiResources.http.keepAliveMsecs);
     expect(parsed.aiResources.http.socketTimeoutMs).toBe(env.aiResources.http.socketTimeoutMs);
     expect(parsed.relay.resourceGuard.jsonBodyLimitMb).toBe(env.relay.resourceGuard.jsonBodyLimitMb);
     expect(parsed.relay.resourceGuard.downstreamIdleTimeoutMs).toBe(env.relay.resourceGuard.downstreamIdleTimeoutMs);
+    expect(parsed.relay.payloadStorage).toEqual(AI_RESOURCE_DEFAULTS.relay.payloadStorage);
   });
   it.each([0, -1, 0.5, null, 2147483648])("rejects invalid new timeout value %s", (value) => {
     const service = new AIResourceConfigService(repository() as any);

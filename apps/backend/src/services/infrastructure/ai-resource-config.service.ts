@@ -45,6 +45,7 @@ export class AIResourceConfigService {
       chat: structuredClone(env.chat ?? AI_RESOURCE_DEFAULTS.chat),
       aiRequestLog: structuredClone(env.aiRequestLog ?? AI_RESOURCE_DEFAULTS.aiRequestLog),
       relay: {
+        payloadStorage: structuredClone(AI_RESOURCE_DEFAULTS.relay.payloadStorage),
         resourceGuard: structuredClone(env.relay?.resourceGuard ?? AI_RESOURCE_DEFAULTS.relay.resourceGuard),
         channelProbe: {
           maxConcurrency:

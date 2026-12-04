@@ -8,6 +8,7 @@ import { buildRuntimeConfig } from "./runtime";
 import { buildSecurityConfig } from "./security";
 import { assertNotRunningFromDist, EnvironmentSource, type EnvSnapshot } from "./source";
 import { assertEnvironment } from "./validators";
+import { buildRelayPayloadDeployment } from "../relay-payload-policy";
 
 assertNotRunningFromDist();
 
@@ -66,6 +67,7 @@ const resolvedEnvironment = {
   redis: buildRedisConfig(envSnapshot),
   rateLimit: buildRateLimitConfig(envSnapshot),
   relay: buildRelayConfig(envSnapshot),
+  relayPayloadStorage: buildRelayPayloadDeployment(envSnapshot),
   integrations: buildIntegrationsConfig(envSnapshot),
   diagnostics: buildDiagnostics(envSnapshot),
 };

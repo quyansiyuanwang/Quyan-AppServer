@@ -1,11 +1,11 @@
 import { env } from "@/config/env";
 import { getAIResourceConfig } from "@/services/infrastructure/ai-resource-config.service";
-import { PayloadTooLargeError, ContentSafetyBlockedError, GatewayTimeoutError } from "@/util/errors";
+import { ApiError, PayloadTooLargeError, ContentSafetyBlockedError, GatewayTimeoutError } from "@/util/errors";
 import type { RelayResponseLike } from "@/services/relay/types/relay-proxy.types";
 import type { RelayRequestFormat } from "./relay-model-availability.util";
 
 /** Check actual serialized request bytes, including model/safety rewrites and compatibility retries. */
-export function assertRelayRequestBodyCapacity(body: Buffer, contentType: unknown): void {
+export function assertRelayRequestBodyCapacity(body: { length: number }, contentType: unknown): void {
   const multipart = String(contentType ?? "")
     .toLowerCase()
     .startsWith("multipart/form-data");
@@ -26,6 +26,7 @@ export function relayDeclaredBodyTooLarge(contentLength: unknown, limitBytes: nu
 }
 
 export function relayStreamFailureStatus(error: unknown): number {
+  if (error instanceof ApiError && error.messageKey === "relayProxy.temporaryStorageUnavailable") return 503;
   return error instanceof PayloadTooLargeError
     ? 413
     : error instanceof ContentSafetyBlockedError

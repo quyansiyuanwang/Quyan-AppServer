@@ -144,6 +144,14 @@ Deployment administrators can set `RELAY_CATALOG_CACHE_RECOMPUTE_ON_WRITE=true` 
 
 Change this setting through the deployment environment and restart all backend processes. Each process has its own cache. Other processes validate cached calculations against current database data on their next read and do not reuse results from an older data revision.
 
+## Relay payload disk spooling
+
+Deployment administrators can enable hybrid relay payload storage. Small bodies stay in memory; bodies exceeding the per-payload threshold or process memory budget use a private disk directory. Temporary files are removed after completion, failure or disconnect. Existing memory storage remains the default; changing the deployment mode or directory requires a restart.
+
+The **Relay and probes** group adds the spill threshold, process memory budget, process disk budget, minimum free disk reserve and temporary file limit. They support the existing dynamic save flow. Defaults are 256 KB, 8 MB, 512 MB, 2048 MB and 256 files respectively. Budgets apply per backend process, so account for all workers. Lowering a budget does not delete active files.
+
+Large image uploads and non-stream responses can read from disk. Non-stream responses still finish receiving and validation before success is sent. Content safety and protocol conversion retain existing behavior; some compatibility paths temporarily read a complete body, so memory watermarks and concurrency protection remain necessary. Disk space, file-count or I/O failures return 503 before response headers and may be retried later. Body size limits still return 413. Large audit bodies are explicitly marked truncated. Spooling does not change cached-token accounting or pricing rules.
+
 ## Related pages
 
 - [IP monitoring dashboard]({{DOCS_BASE_URL}}/en/ip-monitoring-dashboard)

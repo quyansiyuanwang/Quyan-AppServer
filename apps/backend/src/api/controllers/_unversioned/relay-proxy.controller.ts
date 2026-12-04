@@ -10,6 +10,10 @@ import { skipResponseWrapper } from "@/util/response-wrapper";
 import type { RelayTokenCurrentQuotaDto, RelayTokenCurrentQuotaQueryDto } from "@/api/dto/relay/relay.dto";
 import { deprecated } from "@/middleware/api-version";
 import { setAIRequestLogContext } from "@/util/ai-request-log-context";
+import { pipeline } from "node:stream/promises";
+import { releaseRelayPayload } from "@/services/infrastructure/relay-payload.service";
+import { readRelayJson } from "@/util/relay/relay-payload-json";
+import { getAIResourceConfig } from "@/services/infrastructure/ai-resource-config.service";
 
 @Route("relay/proxy")
 @Tags("Relay Proxy")
@@ -47,18 +51,28 @@ export class RelayProxyController extends Controller {
       if (!headersToSkip.includes(key.toLowerCase())) this.setHeader(key, value as string);
     });
 
-    if (result.rawBody && request.res) {
+    if ((result.rawBody || result.rawPayload) && request.res) {
       const response = request.res;
       response.status(result.status);
       for (const [name, value] of Object.entries(result.headers))
         if (!headersToSkip.includes(name.toLowerCase()) && name.toLowerCase() !== "content-encoding")
           response.setHeader(name, value as string);
       // Audit uses the already parsed object; the wire response reuses immutable upstream bytes.
-      response.locals.responseBody = result.data;
+      response.locals.responseBody = result.rawPayload
+        ? result.rawPayload.size <= getAIResourceConfig().aiRequestLog.responseBodyBytes
+          ? await readRelayJson(result.rawPayload)
+          : { _truncated: true, _size: result.rawPayload.size }
+        : result.data;
       response.locals.responseBodyCaptured = true;
       response.locals.preparedAuditBody = true;
-      response.locals.responseCaptureState = { totalBytes: result.rawBody.length };
-      response.end(result.rawBody);
+      response.locals.responseCaptureState = { totalBytes: result.rawPayload?.size ?? result.rawBody!.length };
+      if (result.rawPayload) {
+        try {
+          await pipeline(result.rawPayload.open(), response);
+        } finally {
+          await releaseRelayPayload(result.rawPayload);
+        }
+      } else response.end(result.rawBody);
       return undefined;
     }
     return result.data;

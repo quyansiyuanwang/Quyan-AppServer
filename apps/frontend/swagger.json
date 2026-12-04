@@ -50309,6 +50309,38 @@
 									"jsonBodyLimitMb"
 								],
 								"type": "object"
+							},
+							"payloadStorage": {
+								"properties": {
+									"maxFiles": {
+										"type": "number",
+										"format": "double"
+									},
+									"minFreeDiskBytes": {
+										"type": "number",
+										"format": "double"
+									},
+									"diskBudgetBytes": {
+										"type": "number",
+										"format": "double"
+									},
+									"memoryBudgetBytes": {
+										"type": "number",
+										"format": "double"
+									},
+									"memoryThresholdBytes": {
+										"type": "number",
+										"format": "double"
+									}
+								},
+								"required": [
+									"maxFiles",
+									"minFreeDiskBytes",
+									"diskBudgetBytes",
+									"memoryBudgetBytes",
+									"memoryThresholdBytes"
+								],
+								"type": "object"
 							}
 						},
 						"required": [

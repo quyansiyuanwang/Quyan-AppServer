@@ -33,6 +33,13 @@ export interface AIResourceSettingsDto {
     queueMaxBytes: number;
   };
   relay: {
+    payloadStorage?: {
+      memoryThresholdBytes: number;
+      memoryBudgetBytes: number;
+      diskBudgetBytes: number;
+      minFreeDiskBytes: number;
+      maxFiles: number;
+    };
     resourceGuard: {
       /** Relay JSON request capacity in MiB; does not change non-relay routes. */
       jsonBodyLimitMb: number;

@@ -821,6 +821,7 @@ const zhCN = {
     priorityUnique: "priority 不能重复",
   },
   relayProxy: {
+    temporaryStorageUnavailable: "转发临时存储暂不可用，请稍后重试。",
     aiCapacityExceeded: "AI 服务资源暂时不足，请稍后重试",
     aiContentTooLarge: "AI 内容超过配置的资源容量上限",
     multipartModelRewriteFailed: "无法安全改写 multipart 请求中的模型字段",

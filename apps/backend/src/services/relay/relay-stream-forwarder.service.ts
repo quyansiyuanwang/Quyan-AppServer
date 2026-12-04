@@ -19,6 +19,15 @@ import { writeWithBackpressure } from "@/util/streaming/backpressure";
 import { consumeCompositeAttempt, getCompositeContext } from "./relay-composite-executor.service";
 import { beginAIRequestAttempt, recordAIRequestAttempt, recordAIRequestFailure } from "@/util/ai-request-log-context";
 import http from "http";
+import { RelayPayload } from "@/services/infrastructure/relay-payload-store";
+import { readRelayJson } from "@/util/relay/relay-payload-json";
+import { pipeline } from "node:stream/promises";
+import { Readable } from "node:stream";
+import {
+  captureRelayPayload,
+  releaseRelayPayload,
+  relayPayloadStorageEnabled,
+} from "@/services/infrastructure/relay-payload.service";
 import https from "https";
 import axios from "axios";
 import { buildRelayUpstreamQuery } from "./utils/relay-upstream-query.util";
@@ -83,7 +92,7 @@ export class RelayStreamForwarderService {
     host: Omit<RelayStreamForwarderHost, "forwardStreamRequest">,
   ): Promise<StreamForwardResult> {
     const requestAgents = params.requestAgents || getAIHttpAgents();
-    const wireBody = params.bodyBuffer;
+    const wireBody = params.bodyPayload ?? params.bodyBuffer;
     const forwardHost: RelayStreamForwarderHost = {
       ...host,
       forwardStreamRequest: (...args: any[]) =>
@@ -161,7 +170,7 @@ export class RelayStreamForwarderService {
     responseAiEnabled = false,
     auditStats?: { inputTokens: number; outputTokens: number; cost: number; durationMs: number },
     host: RelayStreamForwarderHost = undefined as unknown as RelayStreamForwarderHost,
-    serializedBody?: Buffer,
+    serializedBody?: Buffer | RelayPayload,
     retryRequestSafety = false,
   ): Promise<StreamForwardResult> {
     if (typeof host.contentSafetyService.prepareAttempt === "function") {
@@ -179,10 +188,14 @@ export class RelayStreamForwarderService {
     let bodyData = serializedBody ?? buildRelayForwardBodyBuffer(convertedBody);
     const stats = auditStats || { inputTokens: 0, outputTokens: 0, cost: 0, durationMs: 0 };
     if (retryRequestSafety) {
-      const safety = await host.contentSafetyService.evaluate("request", bodyData.toString("utf8"), {
-        userId: relayToken.userId,
-        tokenConfig: relayToken.contentSafetyConfig as any,
-      });
+      const safety = await host.contentSafetyService.evaluate(
+        "request",
+        (bodyData instanceof RelayPayload ? await bodyData.readBuffer(bodyData.size) : bodyData).toString("utf8"),
+        {
+          userId: relayToken.userId,
+          tokenConfig: relayToken.contentSafetyConfig as any,
+        },
+      );
       stats.inputTokens += safety.auditInputTokens;
       stats.outputTokens += safety.auditOutputTokens;
       stats.cost += safety.auditCost;
@@ -211,6 +224,16 @@ export class RelayStreamForwarderService {
     }
 
     assertRelayRequestBodyCapacity(bodyData, headers["content-type"] ?? headers["Content-Type"]);
+    let ownedWire: RelayPayload | undefined;
+    if (relayPayloadStorageEnabled() && !(bodyData instanceof RelayPayload)) {
+      ownedWire = await captureRelayPayload(
+        Readable.from([bodyData]),
+        bodyData.length,
+        getCompositeContext(req)?.signal ?? aiResourceContext.getStore()?.signal,
+      );
+      bodyData = ownedWire;
+      convertedBody = undefined;
+    }
 
     const streamUsage = new RelayStreamUsageTracker(Math.ceil(bodyData.length / 4), inputTokensIncludeCacheRead);
 
@@ -297,7 +320,9 @@ export class RelayStreamForwarderService {
                 auditAttempt(false, streamStatusCode, errorText);
 
                 if (autoInjectedStreamUsageOption && !res.headersSent && [400, 422].includes(streamStatusCode)) {
-                  const retryBody = host.removeAutoInjectedOpenAIStreamUsageOption(convertedBody);
+                  const retryBody = host.removeAutoInjectedOpenAIStreamUsageOption(
+                    bodyData instanceof RelayPayload ? await readRelayJson(bodyData) : convertedBody,
+                  );
                   resolve(
                     await host.forwardStreamRequest!(
                       relayToken,
@@ -361,7 +386,7 @@ export class RelayStreamForwarderService {
 
                 if (!res.headersSent && !tokenNormalizerRetried && requestFormat === "anthropic") {
                   const rectified = rectifyAnthropicRequestForError(
-                    convertedBody,
+                    bodyData instanceof RelayPayload ? await readRelayJson(bodyData) : convertedBody,
                     upstreamMessage || upstreamData,
                     tokenNormalizerConfig,
                   );
@@ -1212,8 +1237,14 @@ export class RelayStreamForwarderService {
         reject(err);
       });
 
-      proxyReq.write(bodyData);
-      proxyReq.end();
+      if (bodyData instanceof RelayPayload) {
+        const reader = bodyData.open(getCompositeContext(req)?.signal ?? aiResourceContext.getStore()?.signal);
+        void pipeline(reader, proxyReq).catch((error) => proxyReq.destroy(error));
+        proxyReq.once("close", () => reader.destroy());
+      } else {
+        proxyReq.write(bodyData);
+        proxyReq.end();
+      }
 
       // Monitor client disconnect and abort upstream request
       const clientCloseHandler = () => {
@@ -1241,6 +1272,9 @@ export class RelayStreamForwarderService {
 
       res.once?.("finish", cleanup);
       proxyReq.once("error", cleanup);
-    }).finally(() => cleanupListeners());
+    }).finally(async () => {
+      cleanupListeners();
+      await releaseRelayPayload(ownedWire);
+    });
   }
 }
