@@ -80,6 +80,17 @@ describe("dynamic AI resources", () => {
     current.release();
     pool.rotate(AI_RESOURCE_DEFAULTS.aiResources.http);
   });
+  it("rejects initial shared-config read failures on relay while preserving primary bootstrap behavior", async () => {
+    const repo = repository();
+    repo.findByKey.mockRejectedValue(new Error("fixture database unavailable"));
+    const service = new AIResourceConfigService(repo as any);
+    try {
+      await expect(service.start({ requireSharedRead: true })).rejects.toThrow("fixture database unavailable");
+      await expect(service.start()).resolves.toBeUndefined();
+    } finally {
+      service.stop();
+    }
+  });
   it("refreshes other processes every five seconds and keeps the last snapshot on failures", async () => {
     vi.useFakeTimers();
     const repo = repository(JSON.stringify(AI_RESOURCE_DEFAULTS));

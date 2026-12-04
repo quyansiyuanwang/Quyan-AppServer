@@ -110,6 +110,19 @@ describe("server-log files with real IAM policies and platform qualification", (
       files: [file(name)],
     });
   });
+  it("keeps exact policies separate for neighboring node and reload shards", async () => {
+    const primary = "combined-2026-10-14--primary--0123456789abcdef0123456789abcdef.log";
+    const relay = "combined-2026-10-14--relay-2--0123456789abcdef0123456789abcdef.1.log";
+    await grant([list, get], platformServerLogArn(primary));
+    expect(await service.list(request(), async () => ({ files: [file(relay), file(primary)] }))).toEqual({
+      files: [file(primary)],
+    });
+    const blocked = vi.fn();
+    await expect(service.content(relay, request(), blocked)).rejects.toMatchObject({ statusCode: 403 });
+    expect(blocked).not.toHaveBeenCalled();
+    const allowed = { ...content(), file: file(primary) };
+    expect(await service.content(primary, request(), async () => allowed)).toEqual(allowed);
+  });
   it("keeps listing and content grants independent and ignores a client Action header", async () => {
     await grant(list, platformServerLogArn(name));
     const hydrate = vi.fn().mockResolvedValue(content());

@@ -1,8 +1,11 @@
 import fs from "fs";
+import { randomUUID } from "node:crypto";
 import winston from "winston";
 import DailyRotateFile from "winston-daily-rotate-file";
 import path from "path";
 import { env } from "@/config/env";
+import { assertSharedLogDirectory } from "@/config/relay-node-readiness";
+import { serverLogDirectory, sharedServerLogRotation, SERVER_LOG_RETENTION_DAYS } from "./server-log-files";
 
 /**
  * 日志类别枚举
@@ -41,7 +44,8 @@ const logConfig = env.runtime.logging ?? {
   disableConsoleLog: false,
   enableFileLogging: false,
 };
-const logsDir = path.join(env.runtime.cwd || process.cwd(), "logs");
+const logsDir = serverLogDirectory(env.runtime);
+const nodeId = env.runtime.logging?.nodeId;
 
 function canWriteLogsDir(): boolean {
   try {
@@ -111,37 +115,27 @@ if (!logConfig.disableConsoleLog)
     }),
   );
 
-// 文件日志（仅在生产环境或明确启用时）
-if ((!isDev || logConfig.enableFileLogging) && canWriteLogsDir()) {
-  // When OSS archival is configured, lifecycle processing owns retention. Letting
-  // the transport delete files at 14 days can race the daily archive job and
-  // discard a log before its upload has been verified.
-  const archiveRetention = env.integrations?.objectStorage?.archive?.enabled ? {} : { maxFiles: "14d" };
+// A shared writer never creates a replacement local directory when the mount is absent.
+if (nodeId) assertSharedLogDirectory(env.runtime, env.runtime.nodeRole === "relay" ? env.redis.host : undefined);
+if (nodeId || ((!isDev || logConfig.enableFileLogging) && canWriteLogsDir())) {
+  const writerId = nodeId ? randomUUID().replaceAll("-", "") : null;
+  // Shared-file deletion belongs to the primary; no per-process pruning or gzip/unlink races.
+  const retention =
+    nodeId || env.integrations?.objectStorage?.archive?.enabled ? {} : { maxFiles: `${SERVER_LOG_RETENTION_DAYS}d` };
 
-  // 错误日志（每天轮换）
-  transports.push(
-    new DailyRotateFile({
-      filename: path.join(logsDir, "error-%DATE%.log"),
-      datePattern: "YYYY-MM-DD",
-      level: LogLevel.ERROR,
+  for (const type of ["error", "combined"] as const) {
+    const transport = new DailyRotateFile({
+      ...(nodeId && writerId
+        ? sharedServerLogRotation(logsDir, type, nodeId, writerId)
+        : { filename: path.join(logsDir, `${type}-%DATE%.log`), datePattern: "YYYY-MM-DD", zippedArchive: true }),
+      ...(type === "error" ? { level: LogLevel.ERROR } : {}),
       format: customFormat,
       maxSize: "20m",
-      zippedArchive: true,
-      ...archiveRetention,
-    }),
-  );
-
-  // 综合日志（每天轮换）
-  transports.push(
-    new DailyRotateFile({
-      filename: path.join(logsDir, "combined-%DATE%.log"),
-      datePattern: "YYYY-MM-DD",
-      format: customFormat,
-      maxSize: "20m",
-      zippedArchive: true,
-      ...archiveRetention,
-    }),
-  );
+      ...retention,
+    });
+    if (nodeId) transport.on("error", () => console.error("[logger] Shared server log write failed"));
+    transports.push(transport);
+  }
 }
 
 /**
@@ -152,6 +146,7 @@ const winstonLogger = winston.createLogger({
   transports,
   exitOnError: false,
 });
+if (nodeId) winstonLogger.on("error", () => console.error("[logger] Shared server log transport failed"));
 
 /**
  * Logger 接口

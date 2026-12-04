@@ -327,8 +327,11 @@ export function loggingMiddleware(req: Request, res: Response, next: NextFunctio
   if (getRequestPath(req).startsWith(ApiRoutePathPrefix.V1PaymentsAlipay)) return next();
   if (res.locals.requestLogInstalled) return next();
   res.locals.requestLogInstalled = true;
-  const auditReader = getRequestPath(req).startsWith(ApiRoutePathPrefix.V1RelayAiRequestLogs);
-  const privateAudit = auditReader || Boolean(getAIRequestLogContext(res));
+  const pathname = getRequestPath(req);
+  const auditReader = pathname.startsWith(ApiRoutePathPrefix.V1RelayAiRequestLogs);
+  const lowerPath = pathname.toLowerCase();
+  const relay = lowerPath === AI_REQUEST_LOG_PREFIX || lowerPath.startsWith(`${AI_REQUEST_LOG_PREFIX}/`);
+  const privateAudit = relay || auditReader || Boolean(getAIRequestLogContext(res));
   const start = Date.now();
   const originalWrite = res.write.bind(res);
   const originalEnd = res.end.bind(res);
@@ -405,7 +408,7 @@ export function loggingMiddleware(req: Request, res: Response, next: NextFunctio
     if (res.statusCode >= 400 && res.statusCode < 500) statusColor = chalk.yellow;
     else if (res.statusCode >= 500) statusColor = chalk.red;
 
-    const logMessage = `[${req.method}] ${privateAudit ? getRequestPath(req) : req.originalUrl} - ${res.statusCode} (${duration}ms, req=${formatBytes(requestSize.displayBytes)})`;
+    const logMessage = `[${req.method}] ${privateAudit ? pathname : req.originalUrl} - ${res.statusCode} (${duration}ms, req=${formatBytes(requestSize.displayBytes)})`;
     logger.http(statusColor(logMessage), requestSize);
 
     persistLog();

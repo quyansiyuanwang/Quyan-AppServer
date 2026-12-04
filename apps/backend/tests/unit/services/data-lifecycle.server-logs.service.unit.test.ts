@@ -24,10 +24,13 @@ vi.mock("@/config/env", () => ({
   },
 }));
 
-vi.mock("fs", () => ({
+vi.mock("fs", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("fs")>()),
   promises: {
     readdir: vi.fn(),
     readFile: vi.fn(),
+    lstat: vi.fn(),
+    open: vi.fn(),
     unlink: vi.fn(),
   },
 }));
@@ -49,6 +52,7 @@ vi.mock("@/store/system/observability.repository", () => ({
 
 import { promises as fs } from "fs";
 import path from "path";
+import { env } from "@/config/env";
 vi.mock("@/services/system/config.service", () => ({ ConfigService: { getInstance: vi.fn() } }));
 vi.mock("@/services/system/platform-lifecycle-read-iam.service", () => ({
   PlatformLifecycleReadIamService: { getInstance: vi.fn() },
@@ -141,6 +145,58 @@ describe("DataLifecycleService server log archival", () => {
     expect(fs.unlink).toHaveBeenCalledWith(path.join("D:/appserver", "logs", "combined-2026-07-01.log"));
     expect(result).toMatchObject({ candidateCount: 1, archivedCount: 1, deletedCount: 1 });
   });
+
+  it.each(["verified", "checksum mismatch", "changed source"])(
+    "handles a shared rotated file: %s",
+    async (scenario) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-08-23T12:00:00.000Z"));
+      const sharedName = "combined-2026-07-01--relay-2--0123456789abcdef0123456789abcdef.1.log";
+      const directory = path.resolve("shared-logs-fixture");
+      const original = { ...env.runtime.logging };
+      Object.assign(env.runtime.logging, { nodeId: "primary", directory });
+      const stat = { isFile: () => true, dev: 1, ino: 2, mtime: new Date("2026-07-01T23:00:00.000Z") };
+      const readFile = vi.fn().mockResolvedValue(Buffer.from("fixture log"));
+      if (scenario === "changed source") readFile.mockResolvedValueOnce(Buffer.from("different bytes"));
+      vi.mocked(fs.lstat).mockResolvedValue(stat as never);
+      vi.mocked(fs.open).mockResolvedValue({ stat: async () => stat, close: vi.fn(), readFile } as never);
+      vi.mocked(fs.readdir).mockResolvedValue([{ name: sharedName, isFile: () => true } as never]);
+      let checksum = "";
+      let length = 0;
+      const service = new ServiceCtor(repository);
+      (service as any).ossClient = {
+        put: async (_key: string, data: Buffer, options: { headers: Record<string, string> }) => {
+          checksum = options.headers["x-oss-meta-sha256"];
+          length = data.byteLength;
+        },
+        head: async () => {
+          expect(fs.unlink).not.toHaveBeenCalled();
+          return {
+            res: {
+              headers: {
+                "x-oss-meta-sha256": scenario === "checksum mismatch" ? "wrong" : checksum,
+                "content-length": String(length),
+              },
+            },
+          };
+        },
+      };
+      try {
+        const run = service.runPolicy("server_logs", "manual", "admin-1");
+        if (scenario === "verified") {
+          await expect(run).resolves.toMatchObject({ candidateCount: 1, archivedCount: 1, deletedCount: 1 });
+          expect(fs.unlink).toHaveBeenCalledWith(path.join(directory, sharedName));
+        } else {
+          await expect(run).rejects.toThrow();
+          expect(fs.unlink).not.toHaveBeenCalled();
+        }
+      } finally {
+        delete env.runtime.logging.nodeId;
+        delete (env.runtime.logging as Partial<typeof env.runtime.logging>).directory;
+        Object.assign(env.runtime.logging, original);
+      }
+    },
+  );
 
   it("keeps the local log when OSS upload fails", async () => {
     const ossClient = {

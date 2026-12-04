@@ -5,45 +5,43 @@ import {
   getRelayPayloadStore,
   closeRelayPayloadStore,
 } from "./services/infrastructure/relay-payload.service";
-import { ChinaHolidayCalendarService } from "./services/relay/china-holiday-calendar.service";
 import { createApp, setupService } from "./app";
-import { disconnectDatabase } from "./config/database";
+import { createServer } from "node:http";
+import { checkDatabaseConnection, disconnectDatabase } from "./config/database";
+import { checkRelayNodeReadiness } from "./config/relay-node-readiness";
 import { env } from "./config/env";
 import { disposeRequestLogService } from "./middleware/logging";
 import { RemoteTerminalGatewayBootstrap } from "./modules/remote-terminal/gateway/bootstrap";
 import { RemoteTerminalGatewayService } from "./modules/remote-terminal/gateway/gateway.service";
-import { DeveloperMonitorSchedulerService } from "./services/developer/developer-monitor-scheduler.service";
 import { RedisService } from "./services/infrastructure/redis.service";
-import { RelayChannelProbeService } from "./services/relay/relay-channel-probe.service";
-import { RelayProbeRoundSchedulerService } from "./services/relay/relay-probe-round-scheduler.service";
-import { RelayChannelProviderSettlementSchedulerService } from "./services/relay/relay-channel-provider-settlement-scheduler.service";
-import { DataLifecycleSchedulerService } from "./services/system/data-lifecycle-scheduler.service";
-import { CarpoolExpirationSchedulerService } from "./services/billing/carpool-expiration-scheduler.service";
-import { AlipayRecoverySchedulerService } from "./services/billing/alipay-recovery-scheduler.service";
 import { getLogger, LogCategory } from "./util/logger";
 import { AgentRuntimeGateway } from "./services/agent/agent-runtime.gateway";
 
 async function startBackend() {
-  await AIResourceConfigService.getInstance().start();
+  const relayNode = env.runtime.nodeRole === "relay";
+  if (relayNode) await checkRelayNodeReadiness(env, checkDatabaseConnection);
+  await AIResourceConfigService.getInstance().start({ requireSharedRead: relayNode });
   if (relayPayloadStorageEnabled()) await getRelayPayloadStore().start();
   const app = createApp();
-  setupService();
+  const stopServices = setupService();
   const port = env.runtime.port;
   const isDev = env.runtime.isDevelopment;
   const logger = getLogger("Main", LogCategory.UTIL);
-  const remoteTerminalGatewayBootstrap = new RemoteTerminalGatewayBootstrap(
-    RemoteTerminalGatewayService.getInstance(),
-    app,
-  );
-  const agentRuntimeGateway = AgentRuntimeGateway.getInstance();
+  const remoteTerminalGatewayBootstrap = relayNode
+    ? undefined
+    : new RemoteTerminalGatewayBootstrap(RemoteTerminalGatewayService.getInstance(), app);
+  const agentRuntimeGateway = relayNode ? undefined : AgentRuntimeGateway.getInstance();
 
   if (isDev) logger.warn("Running in development mode");
 
-  const server = app.listen(port, () => {
-    logger.info(`Database: ${env.database.hiddenUrl}`);
+  const server = createServer(app);
+  server.once("listening", () => {
+    if (!relayNode) logger.info(`Database: ${env.database.hiddenUrl}`);
     logger.info(`🚀 Server is running on port ${port}`);
-    logger.info(`📖 API 文档: http://localhost:${port}/docs`);
-    logger.info(`📄 OpenAPI JSON: http://localhost:${port}/docs/openapi.json`);
+    if (!relayNode) {
+      logger.info(`📖 API 文档: http://localhost:${port}/docs`);
+      logger.info(`📄 OpenAPI JSON: http://localhost:${port}/docs/openapi.json`);
+    }
 
     // Notify PM2 that the app is ready (for cluster mode with wait_ready: true)
     if (process.send) {
@@ -53,9 +51,8 @@ async function startBackend() {
   });
 
   server.on("upgrade", (request, socket, head) => {
-    const handled = remoteTerminalGatewayBootstrap.handleUpgrade(request, socket, head);
-    if (handled) return;
-    if (!agentRuntimeGateway.handleUpgrade(request, socket, head)) socket.destroy();
+    if (remoteTerminalGatewayBootstrap?.handleUpgrade(request, socket, head)) return;
+    if (!agentRuntimeGateway?.handleUpgrade(request, socket, head)) socket.destroy();
   });
 
   // Configure server-level timeouts to prevent hanging connections
@@ -90,16 +87,9 @@ async function startBackend() {
     forceShutdownTimer.unref?.();
 
     try {
-      DeveloperMonitorSchedulerService.getInstance().stop();
-      RelayChannelProbeService.getInstance().stop();
-      RelayProbeRoundSchedulerService.getInstance().stop();
-      RelayChannelProviderSettlementSchedulerService.getInstance().stop();
-      DataLifecycleSchedulerService.getInstance().stop();
-      CarpoolExpirationSchedulerService.getInstance().stop();
-      AlipayRecoverySchedulerService.getInstance().stop();
-      await ChinaHolidayCalendarService.getInstance().stop();
-      await remoteTerminalGatewayBootstrap.close();
-      agentRuntimeGateway.close();
+      await stopServices();
+      await remoteTerminalGatewayBootstrap?.close();
+      agentRuntimeGateway?.close();
       await closeHttpServer();
       AIResourceService.getInstance().stop();
       AIResourceConfigService.getInstance().stop();
@@ -119,8 +109,19 @@ async function startBackend() {
 
   process.once("SIGTERM", () => void gracefulShutdown("SIGTERM"));
   process.once("SIGINT", () => void gracefulShutdown("SIGINT"));
+  if (relayNode) server.listen(port, "127.0.0.1");
+  else server.listen(port);
 }
 void startBackend().catch((error) => {
+  if (env.runtime.nodeRole === "relay") {
+    // No driver error details or credential-bearing configuration in startup diagnostics.
+    console.error(
+      error instanceof Error && /^(?:Relay |Shared logs |MySQL must |Redis must )/.test(error.message)
+        ? error.message
+        : "Relay backend initialization failed",
+    );
+    process.exit(1);
+  }
   getLogger("Main", LogCategory.UTIL).error("Backend initialization failed", { error });
   process.exitCode = 1;
 });

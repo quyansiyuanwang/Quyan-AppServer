@@ -6,6 +6,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOG_LINES="${DEPLOY_LOG_LINES:-200}"
 SKIP_INSTALL=false
 SKIP_LOGS=false
+CHECK_ONLY=false
 
 usage() {
   cat <<'EOF'
@@ -14,6 +15,7 @@ Usage: ./scripts/deploy-bun-pm2.sh [options]
 Options:
   --no-install   Skip pnpm install --frozen-lockfile
   --no-logs      Skip final pm2 logs output
+  --check-only   Check an existing build without installing, building, or running PM2
   -h, --help     Show help
 
 Environment:
@@ -32,6 +34,9 @@ EOF
 
 while (($# > 0)); do
   case "$1" in
+    --check-only)
+      CHECK_ONLY=true
+      ;;
     --no-install)
       SKIP_INSTALL=true
       ;;
@@ -74,6 +79,10 @@ ensure_command bun
 
 cd "$ROOT_DIR"
 
+if [[ "$CHECK_ONLY" == true ]]; then
+  exec pnpm run deploy:preflight
+fi
+
 step "Project root"
 pwd
 
@@ -96,7 +105,7 @@ pnpm run deploy:preflight
 
 if pnpm exec pm2 describe backend >/dev/null 2>&1; then
   step "Reload existing PM2 backend"
-  pnpm exec pm2 reload ecosystem.config.cjs --env production
+  pnpm exec pm2 reload ecosystem.config.cjs --env production --update-env
 else
   step "Start new PM2 backend"
   pnpm run pm2:start:prod

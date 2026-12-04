@@ -51,6 +51,7 @@ export const SENSITIVE_FIELDS = [
   "apiKey",
   "api_key",
   "x-api-key",
+  "x-goog-api-key",
   "privateKey",
   "private_key",
 ] as const satisfies readonly string[];

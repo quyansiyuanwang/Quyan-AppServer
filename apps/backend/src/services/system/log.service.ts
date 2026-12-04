@@ -20,6 +20,9 @@ import {
   MAX_DEPTH,
 } from "@/config/logging";
 
+// Relay clients can send credentials or URLs in custom headers. Keep only size and format metadata.
+const RELAY_LOG_HEADERS = ["content-length", "content-type", "content-encoding", "transfer-encoding"] as const;
+
 const logger = getLogger("LogService", LogCategory.BUSINESS);
 
 /** 写缓冲：积攒日志条目，定期批量写入，减少 DB IO */
@@ -292,11 +295,10 @@ export class LogService {
       if (SKIP_LOGGING_STATUS_CODES.includes(res.statusCode)) return;
 
       // AI error traffic also reaches the generic API logger. Bound before cloning/serializing it.
-      const isAIPath = this.matchesAnyConfiguredPath(requestPathname, [
-        ApiRoutePathPrefix.RelayProxy,
-        ApiRoutePathPrefix.V1Chat,
-        ApiRoutePathPrefix.V1Support,
-      ]);
+      const isRelayPath = this.matchesConfiguredPath(requestPathname.toLowerCase(), ApiRoutePathPrefix.RelayProxy);
+      const isAIPath =
+        isRelayPath ||
+        this.matchesAnyConfiguredPath(requestPathname, [ApiRoutePathPrefix.V1Chat, ApiRoutePathPrefix.V1Support]);
       const requestBody = isProbeAccountCredentialWrite(req.method, requestPathname)
         ? undefined
         : isAIPath
@@ -351,7 +353,12 @@ export class LogService {
           _reason: "Response body excluded to prevent recursive logging",
         };
 
-      const filteredRequestHeaders = this.attachInternalLogMetadata(this.filterSensitiveData(req.headers), {
+      const requestHeaders = isRelayPath
+        ? Object.fromEntries(
+            RELAY_LOG_HEADERS.map((name) => [name, req.headers[name]]).filter(([, value]) => value !== undefined),
+          )
+        : this.filterSensitiveData(req.headers);
+      const filteredRequestHeaders = this.attachInternalLogMetadata(requestHeaders, {
         responseSizeBytes,
       });
 
@@ -361,7 +368,7 @@ export class LogService {
         path: requestPathname,
         method: req.method,
         queryParams:
-          Object.keys(req.query || {}).length > 0
+          !isRelayPath && Object.keys(req.query || {}).length > 0
             ? this.truncateRequestParams(this.filterSensitiveData(req.query, true, iam), MAX_REQUEST_PARAMS_SIZE)
             : null,
         bodyParams:
