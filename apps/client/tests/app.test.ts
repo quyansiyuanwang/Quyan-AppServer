@@ -6,12 +6,15 @@ const mocks = vi.hoisted(() => ({
   beginPkce: vi.fn(),
   beginDevice: vi.fn(),
   pollDevice: vi.fn(),
+  completePkce: vi.fn(),
+  takeDeepLink: vi.fn(),
   signOut: vi.fn(),
   open: vi.fn(),
   overview: vi.fn(),
   list: vi.fn(),
   create: vi.fn(),
   remove: vi.fn(),
+  verifyTwoFactor: vi.fn(),
   channels: vi.fn(),
   usage: vi.fn(),
 }))
@@ -22,6 +25,8 @@ vi.mock('@/services/api', () => ({
     beginPkce: mocks.beginPkce,
     beginDevice: mocks.beginDevice,
     pollDevice: mocks.pollDevice,
+    completePkce: mocks.completePkce,
+    takeDeepLink: mocks.takeDeepLink,
     signOut: mocks.signOut,
   },
   accountService: { overview: mocks.overview },
@@ -29,6 +34,7 @@ vi.mock('@/services/api', () => ({
     list: mocks.list,
     create: mocks.create,
     remove: mocks.remove,
+    verifyTwoFactor: mocks.verifyTwoFactor,
     channels: mocks.channels,
     usage: mocks.usage,
   },
@@ -41,6 +47,7 @@ describe('client login and account shell', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.status.mockResolvedValue({ signedIn: false })
+    mocks.takeDeepLink.mockResolvedValue(null)
     mocks.overview.mockResolvedValue({ username: 'fixture', balance: 12.5, used: 1, total: 20 })
     mocks.list.mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 })
   })
@@ -69,6 +76,36 @@ describe('client login and account shell', () => {
       'https://auth.example.test/oauth/device?user_code=BCDF-GHJK',
     )
     expect(wrapper.text()).toContain('BCDF-GHJK')
+  })
+
+  it('retries a protected token write with the one-time 2FA token', async () => {
+    mocks.status.mockResolvedValue({ signedIn: true, username: 'fixture' })
+    mocks.create
+      .mockRejectedValueOnce(
+        JSON.stringify({
+          code: 1018,
+          message: 'two factor required',
+          data: { challengeToken: 'challenge-fixture', expiresIn: 300 },
+        }),
+      )
+      .mockResolvedValueOnce({ id: 'token-fixture' })
+    mocks.verifyTwoFactor.mockResolvedValue({ oneTimeToken: 'one-time-fixture' })
+    const prompt = vi
+      .spyOn(window, 'prompt')
+      .mockReturnValueOnce('fixture token')
+      .mockReturnValueOnce('123456')
+
+    const wrapper = mount(App)
+    await flushPromises()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === '创建令牌')!
+      .trigger('click')
+    await flushPromises()
+
+    expect(mocks.verifyTwoFactor).toHaveBeenCalledWith('challenge-fixture', '123456')
+    expect(mocks.create).toHaveBeenNthCalledWith(2, 'fixture token', 'one-time-fixture')
+    prompt.mockRestore()
   })
 
   it('renders account data after a signed-in status', async () => {
