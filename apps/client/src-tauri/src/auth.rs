@@ -153,18 +153,36 @@ fn write_atomic(path: &Path, payload: &[u8]) -> Result<(), String> {
     })
 }
 
-fn api_base() -> String {
-    std::env::var("QUYAN_API_BASE_URL")
-        .unwrap_or_else(|_| "http://127.0.0.1:10001".to_string())
-        .trim_end_matches('/')
-        .to_string()
+fn normalize_origin(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| value.trim_end_matches('/').to_string())
 }
 
-fn auth_base() -> String {
-    std::env::var("QUYAN_AUTH_BASE_URL")
-        .unwrap_or_else(|_| "http://localhost:5173".to_string())
-        .trim_end_matches('/')
-        .to_string()
+fn configured_api_base() -> Option<String> {
+    normalize_origin(option_env!("QUYAN_API_BASE_URL"))
+}
+
+fn configured_auth_base() -> Option<String> {
+    normalize_origin(option_env!("QUYAN_AUTH_BASE_URL"))
+}
+
+fn configured_redirect_uri() -> Option<String> {
+    normalize_origin(option_env!("QUYAN_ANDROID_REDIRECT_URI"))
+}
+
+fn api_base() -> Result<String, String> {
+    configured_api_base().ok_or_else(|| {
+        "QUYAN_API_BASE_URL is not configured; rebuild the client with the API origin".to_string()
+    })
+}
+
+fn auth_base() -> Result<String, String> {
+    configured_auth_base().ok_or_else(|| {
+        "QUYAN_AUTH_BASE_URL is not configured; rebuild the client with the authentication origin"
+            .to_string()
+    })
 }
 
 static DEEP_LINKS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -175,7 +193,8 @@ const REFRESH_MARGIN_SECONDS: i64 = 30;
 #[cfg(any(target_os = "android", target_os = "ios", target_os = "macos"))]
 pub fn queue_deep_link(url: String) {
     if url.starts_with("https://auth.qysyw.test/oauth/android/callback")
-        || url.starts_with(&format!("{}/oauth/android/callback", auth_base()))
+        || configured_auth_base()
+            .is_some_and(|base| url.starts_with(&format!("{base}/oauth/android/callback")))
     {
         if let Ok(mut links) = DEEP_LINKS.lock() {
             links.push(url);
@@ -214,7 +233,7 @@ pub(crate) async fn refresh_credentials(force: bool) -> Result<Credentials, Stri
         return Ok(current);
     }
     let response = reqwest::Client::new()
-        .post(format!("{}/v1/oauth/token", api_base()))
+        .post(format!("{}/v1/oauth/token", api_base()?))
         .form(&[
             ("grant_type", "refresh_token"),
             ("client_id", "quyan-android"),
@@ -259,10 +278,11 @@ pub fn auth_status(state: tauri::State<'_, ClientState>) -> Result<AuthStatus, S
 pub fn begin_pkce_login() -> Result<PkceLoginStart, String> {
     let state = random_hex(24);
     let verifier = random_hex(32);
-    let redirect_uri = std::env::var("QUYAN_ANDROID_REDIRECT_URI")
-        .unwrap_or_else(|_| format!("{}/oauth/android/callback", auth_base()));
+    let auth_base = auth_base()?;
+    let redirect_uri =
+        configured_redirect_uri().unwrap_or_else(|| format!("{auth_base}/oauth/android/callback"));
     let challenge = base64url(&sha256(verifier.as_bytes()));
-    let mut url = reqwest::Url::parse(&format!("{}/oauth/authorize", auth_base()))
+    let mut url = reqwest::Url::parse(&format!("{auth_base}/oauth/authorize"))
         .map_err(|error| error.to_string())?;
     url.query_pairs_mut()
         .append_pair("response_type", "code")
@@ -314,7 +334,7 @@ pub async fn complete_pkce_callback(
 #[tauri::command]
 pub async fn begin_device_login(device_name: String) -> Result<DeviceLoginStart, String> {
     let response = reqwest::Client::new()
-        .post(format!("{}/v1/oauth/device/authorization", api_base()))
+        .post(format!("{}/v1/oauth/device/authorization", api_base()?))
         .form(&[
             ("client_id", "quyan-android"),
             ("scope", OAUTH_SCOPES),
@@ -352,7 +372,7 @@ pub async fn poll_device_login(
     device_code: String,
 ) -> Result<AuthStatus, String> {
     let response = reqwest::Client::new()
-        .post(format!("{}/v1/oauth/token", api_base()))
+        .post(format!("{}/v1/oauth/token", api_base()?))
         .form(&[
             ("grant_type", DEVICE_GRANT),
             ("client_id", "quyan-android"),
@@ -396,7 +416,7 @@ pub async fn sign_out(state: tauri::State<'_, ClientState>) -> Result<(), String
         .take();
     if let Some(credentials) = credentials {
         let _ = reqwest::Client::new()
-            .post(format!("{}/v1/oauth/revoke", api_base()))
+            .post(format!("{}/v1/oauth/revoke", api_base()?))
             .form(&[
                 ("token", credentials.refresh_token.as_str()),
                 ("client_id", "quyan-android"),
@@ -430,7 +450,7 @@ fn credentials_from_token(value: &Value, username: Option<String>) -> Result<Cre
     Ok(Credentials {
         access_token,
         refresh_token,
-        server_origin: api_base(),
+        server_origin: api_base()?,
         expires_at: chrono::Utc::now().timestamp() + expires_in,
         username,
     })
@@ -448,7 +468,7 @@ async fn finish_login(
         .timeout(Duration::from_secs(30))
         .build()
         .map_err(|error| error.to_string())?
-        .get(format!("{}/v1/users/me", api_base()))
+        .get(format!("{}/v1/users/me", api_base()?))
         .bearer_auth(&access)
         .send()
         .await
@@ -471,7 +491,7 @@ async fn finish_login(
     Ok(AuthStatus {
         signed_in: true,
         username,
-        server_origin: Some(api_base()),
+        server_origin: Some(api_base()?),
     })
 }
 
@@ -513,7 +533,7 @@ fn take_pending_pkce(state: &str) -> Result<PendingPkce, String> {
 }
 async fn exchange_pkce(code: &str, verifier: &str, redirect_uri: &str) -> Result<Value, String> {
     let response = reqwest::Client::new()
-        .post(format!("{}/v1/oauth/token", api_base()))
+        .post(format!("{}/v1/oauth/token", api_base()?))
         .form(&[
             ("grant_type", "authorization_code"),
             ("client_id", "quyan-android"),
@@ -538,4 +558,19 @@ fn sha256(data: &[u8]) -> [u8; 32] {
 fn base64url(data: &[u8]) -> String {
     use base64::Engine;
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_origin;
+
+    #[test]
+    fn normalizes_configured_origins_without_falling_back_to_localhost() {
+        assert_eq!(
+            normalize_origin(Some(" https://auth.example.test/ ")),
+            Some("https://auth.example.test".to_string())
+        );
+        assert_eq!(normalize_origin(Some("   ")), None);
+        assert_eq!(normalize_origin(None), None);
+    }
 }

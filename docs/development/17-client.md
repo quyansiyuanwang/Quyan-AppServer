@@ -36,7 +36,15 @@ adb reverse tcp:5173 tcp:5173
 adb reverse tcp:10001 tcp:10001
 ```
 
-并通过构建配置把认证/API 地址指向手机可访问的 HTTPS 域名或受控的开发地址。`adb reverse` 只用于开发，不能替代正式 App Link 与证书验证。
+构建 Android 客户端时必须显式注入认证站与 API 地址，例如：
+
+```bash
+QUYAN_AUTH_BASE_URL=https://auth.example.com \
+QUYAN_API_BASE_URL=https://api.example.com \
+pnpm run build:client:android
+```
+
+上述地址在编译期写入客户端。未配置时登录和 API 调用会返回明确的配置错误，不会回退到手机自身的 `localhost`。`adb reverse` 只用于开发，不能替代正式 App Link 与证书验证。
 
 ## 请求与权限
 
