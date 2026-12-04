@@ -6,14 +6,17 @@ import { DataMaintenanceService } from "./data-maintenance.service";
 import { ErrorReportService } from "./error-report.service";
 import { DistributedLockService, type DistributedLockHandle } from "@/services/infrastructure/distributed-lock.service";
 import { ResourceLockedError } from "@/util/errors";
+import { pruneSharedServerLogs } from "@/util/server-log-files";
 import { getLogger, LogCategory } from "@/util/logger";
 
 const logger = getLogger("DataLifecycleScheduler", LogCategory.SYSTEM);
 const LOCK_TTL_MS = 10 * 60 * 1000;
+const SHARED_LOG_PRUNE_SCHEDULE = "0 3 * * *";
 
 export class DataLifecycleSchedulerService {
   private static instance: DataLifecycleSchedulerService;
   private task: ReturnType<typeof cron.schedule> | null = null;
+  private retentionTask: ReturnType<typeof cron.schedule> | null = null;
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
   private scheduleKey: string | null = null;
 
@@ -25,6 +28,24 @@ export class DataLifecycleSchedulerService {
   public start(): void {
     if (this.refreshTimer) return;
     void this.refreshSchedule();
+    if (
+      env.runtime.nodeRole === "primary" &&
+      env.runtime.logging.nodeId &&
+      !env.integrations.objectStorage.archive.enabled
+    )
+      this.retentionTask = cron.schedule(
+        SHARED_LOG_PRUNE_SCHEDULE,
+        () => {
+          void this.withLock(
+            async () => {
+              const removed = await pruneSharedServerLogs(env.runtime.logging.directory);
+              logger.info("Shared log retention completed", { removed });
+            },
+            { propagateErrors: true, failClosed: true },
+          ).catch(() => logger.error("Shared log retention failed"));
+        },
+        { timezone: "UTC" },
+      );
     this.refreshTimer = setInterval(() => {
       void this.refreshSchedule();
       void this.withLock(() => DataMaintenanceService.getInstance().processQueuedRuns());
@@ -38,6 +59,8 @@ export class DataLifecycleSchedulerService {
   public stop(): void {
     this.task?.stop();
     this.task = null;
+    this.retentionTask?.stop();
+    this.retentionTask = null;
     if (this.refreshTimer) clearInterval(this.refreshTimer);
     this.refreshTimer = null;
     this.scheduleKey = null;
@@ -76,20 +99,22 @@ export class DataLifecycleSchedulerService {
   }
 
   public async runManualBatchRequest(datasets: string[], request: TypedRequest) {
-    return this.withLock(
-      () => DataLifecycleService.getInstance().runPoliciesRequest(datasets, request),
-      env.security.iamAuthorizationMode === "enforce",
-    );
+    return this.withLock(() => DataLifecycleService.getInstance().runPoliciesRequest(datasets, request), {
+      propagateErrors: env.security.iamAuthorizationMode === "enforce",
+    });
   }
 
-  private async withLock<T>(task: () => Promise<T>, propagateErrors = false): Promise<T | null> {
+  private async withLock<T>(
+    task: () => Promise<T>,
+    { propagateErrors = false, failClosed = false } = {},
+  ): Promise<T | null> {
     const lockService = DistributedLockService.getInstance();
     let lock: DistributedLockHandle;
     try {
       lock = await lockService.acquire(DistributedLockService.buildKey("system", "data-lifecycle"), {
         ttlMs: LOCK_TTL_MS,
         acquireTimeoutMs: 100,
-        failClosed: false,
+        failClosed,
       });
     } catch (error) {
       if (error instanceof ResourceLockedError) {

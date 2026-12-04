@@ -1,3 +1,17 @@
+import {
+  captureRelayPayload,
+  releaseRelayPayload,
+  relayPayloadStorageEnabled,
+} from "@/services/infrastructure/relay-payload.service";
+import type { RelayPayload } from "@/services/infrastructure/relay-payload-store";
+import {
+  projectRelayJson,
+  readRelayJson,
+  relayJsonStream,
+  relaySerializedLength,
+  setRelaySerializedLength,
+} from "@/util/relay/relay-payload-json";
+import { jsonRootPatches, multipartRelayPatches, patchRelayPayload } from "@/util/relay/relay-payload-patches";
 import { buildRelayUpstreamHeaders } from "./utils/relay-upstream-headers.util";
 import { buildRelayUpstreamQuery } from "./utils/relay-upstream-query.util";
 import { resolveRelayModelRoute, relayModelRouteRequestCandidates } from "./utils/relay-model-route.util";
@@ -10,7 +24,14 @@ import {
   relayStreamFailureStatus,
 } from "@/util/relay/relay-capacity.util";
 import { jsonSerializedLength } from "@/util/json-serialized-length";
-import { parseRelayRequestBody, relayRawRequestBody } from "@/util/relay/relay-request-payload";
+import {
+  materializeRelayRequest,
+  dematerializeRelayRequest,
+  relayPayloadRequestSignal,
+  relayStoredRequest,
+  parseRelayRequestBody,
+  relayRawRequestBody,
+} from "@/util/relay/relay-request-payload";
 import { withContentSafetyAttempt, resetContentSafetyAttempt } from "@/services/system/content-safety-attempt";
 import { getAIHttpAgents } from "@/services/infrastructure/ai-http-agent-pool";
 import { getAIResourceConfig } from "@/services/infrastructure/ai-resource-config.service";
@@ -1249,6 +1270,17 @@ export class RelayProxyService {
 
   private isImageRequest(req: any, requestFormat: RelayRequestFormat): boolean {
     const rawPath = String(req.path || req.originalUrl || req.url || "");
+    const projection = relayStoredRequest(req)?.projection;
+    const images = projection?.complete ? projection.images : undefined;
+    if (images) {
+      if (this.isOpenAIRequestFormat(requestFormat))
+        return (
+          images.openai ||
+          /\/images\/(generations|edits|variations)(?:$|[/?])/.test(rawPath) ||
+          (/\/responses(?:$|[/?])/.test(rawPath) && images.generation)
+        );
+      return requestFormat === "anthropic" ? images.anthropic : images.gemini;
+    }
     if (this.isOpenAIRequestFormat(requestFormat)) {
       if (/\/images\/(generations|edits|variations)(?:$|[/?])/.test(rawPath)) return true;
 
@@ -2291,6 +2323,7 @@ export class RelayProxyService {
    * 简化逻辑：只要不是余额不足错误，所有错误都应该尝试下一个渠道
    */
   private shouldFailoverOnError(error: unknown): boolean {
+    if (error instanceof ApiError && error.messageKey === "relayProxy.temporaryStorageUnavailable") return false;
     // 余额不足错误不应该 failover，因为切换渠道也会遇到同样的问题
     if (error instanceof RelayChannelSkipError && error.reason === "insufficient-balance") return false;
     if (error instanceof ContentSafetyBlockedError || error instanceof PayloadTooLargeError) return false;
@@ -2612,7 +2645,7 @@ export class RelayProxyService {
     relayToken: RelayTokenWithChannel,
     req: any,
     res?: any,
-  ): Promise<{ status: number; headers: any; data: any; rawBody?: Buffer }> {
+  ): Promise<{ status: number; headers: any; data: any; rawBody?: Buffer; rawPayload?: RelayPayload }> {
     return withAIWork(async () => {
       const response = req.res ?? res;
       setAIRequestLogContext(response, {
@@ -2797,6 +2830,7 @@ export class RelayProxyService {
   }
 
   private async forwardCompositeRequest(entry: RelayTokenWithRelations, req: any, res?: any) {
+    await materializeRelayRequest(req);
     const snapshot = await this.relayTokenRepo.loadCompositionSnapshot(entry.id);
     const root = snapshot.get(entry.id);
     if (!root) throw new CompositeBranchUnavailable();
@@ -3009,7 +3043,7 @@ export class RelayProxyService {
     relayToken: RelayTokenWithChannel,
     req: any,
     res?: any,
-  ): Promise<{ status: number; headers: any; data: any; rawBody?: Buffer }> {
+  ): Promise<{ status: number; headers: any; data: any; rawBody?: Buffer; rawPayload?: RelayPayload }> {
     return withContentSafetyAttempt(() => this.forwardRequestScoped(relayToken, req, res));
   }
 
@@ -3017,7 +3051,7 @@ export class RelayProxyService {
     relayToken: RelayTokenWithChannel,
     req: any,
     res?: any,
-  ): Promise<{ status: number; headers: any; data: any; rawBody?: Buffer }> {
+  ): Promise<{ status: number; headers: any; data: any; rawBody?: Buffer; rawPayload?: RelayPayload }> {
     const contentSafetyService = compositeSafetyService(this.contentSafetyService, getCompositeContext(req));
     const requestStartTime = Date.now();
     try {
@@ -3059,6 +3093,8 @@ export class RelayProxyService {
     const getRequestSize = () => {
       const contentLength = req.headers["content-length"];
       if (contentLength) return Number(contentLength);
+      const stored = relayStoredRequest(req);
+      if (stored) return stored.payload.size;
       if (Buffer.isBuffer(req.body)) return req.body.length;
       if (typeof req.body === "string") return Buffer.byteLength(req.body);
       if (req.body && typeof req.body === "object")
@@ -3304,6 +3340,8 @@ export class RelayProxyService {
           let upstreamResponseSucceeded = false;
           let upstreamRequestStarted = false;
           let requestAgents = directUpstreamAgents;
+          let wirePayload: RelayPayload | undefined;
+          let receivedPayload: RelayPayload | undefined;
           beginAIRequestAttempt(req.res ?? res);
 
           try {
@@ -3437,155 +3475,241 @@ export class RelayProxyService {
               },
             );
 
-            let sourceBody = req.body;
-            if (composite?.ingressBody !== undefined) {
-              sourceBody = Buffer.isBuffer(composite.ingressBody)
-                ? composite.ingressBody
-                : structuredClone(composite.ingressBody);
-              for (let index = 0; index < composite.path.length - 1; index++) {
-                const parent = composite.path[index]!;
-                const step = modelRoute.steps[index]!;
-                if (step.sourceFormat !== step.targetFormat)
-                  sourceBody = convertRelayRequest(
-                    sourceBody,
-                    step.sourceFormat as RelayConvertibleRequestFormat,
-                    step.targetFormat as RelayConvertibleRequestFormat,
-                  );
-                sourceBody = this.buildForwardBody(sourceBody, step.targetFormat, step.outputModel);
-                if (step.targetFormat === "anthropic")
-                  sourceBody = normalizeAnthropicRequestBeforeSend(
-                    sourceBody,
-                    step.outputModel,
-                    normalizeRelayTokenNormalizerConfig(parent.normalizerConfig),
-                  );
-                const safety = await this.contentSafetyService.evaluate(
-                  "request",
-                  Buffer.isBuffer(sourceBody) ? sourceBody.toString("utf8") : JSON.stringify(sourceBody),
-                  { userId: parent.userId, tokenConfig: parent.contentSafetyConfig as any },
-                );
-                auditInputTokens += safety.auditInputTokens;
-                auditOutputTokens += safety.auditOutputTokens;
-                auditCost += safety.auditCost;
-                auditDurationMs += safety.auditDurationMs;
-                if (safety.matched)
-                  await this.contentSafetyService.recordIncident({
-                    userId: parent.userId,
-                    relayTokenId: parent.id,
-                    requestId: composite.requestId,
-                    direction: "request",
-                    evaluation: safety,
-                    model: step.outputModel,
-                    request: req,
-                  });
-                if (safety.action === "unreachable") throw new ContentSafetyBlockedError();
-                if (safety.action === "blackhole") {
-                  try {
-                    sourceBody = JSON.parse(safety.text);
-                  } catch {
-                    throw new ContentSafetyBlockedError();
-                  }
-                }
-              }
-            }
-            let sourceForwardedBody = this.buildForwardBody(sourceBody, clientRequestFormat, selectedModelId);
-            if (
-              Buffer.isBuffer(sourceForwardedBody) &&
-              this.isMultipartRequest(req) &&
-              selectedModelId !== normalizedRequestedModel
-            ) {
-              sourceForwardedBody = this.normalizeOpenAIImageEditsMultipartBody(
-                sourceForwardedBody,
-                clientRequestFormat,
-                req.path,
-                this.getHeaderValue(req.headers, "content-type"),
-                selectedModelId,
-              );
-            }
-            const forwardedBody = this.normalizeOpenAIImageEditsMultipartBody(
-              requestFormatTransform
-                ? convertRelayRequest(
-                    sourceForwardedBody,
-                    clientRequestFormat as RelayConvertibleRequestFormat,
-                    requestFormat as RelayConvertibleRequestFormat,
-                  )
-                : sourceForwardedBody,
-              requestFormat,
-              requestFormatTransform ? path : req.path,
-              this.getHeaderValue(req.headers, "content-type"),
+            const stored = relayStoredRequest(req);
+            const requestSignal = relayPayloadRequestSignal(
+              req,
+              getCompositeContext(req)?.signal ?? aiResourceContext.getStore()?.signal,
             );
-            let { body: convertedBody, autoInjected: autoInjectedStreamUsageOption } = this.addOpenAIStreamUsageOption(
-              forwardedBody,
-              requestFormat,
-              req.path,
-            );
-            if (tokenNormalizerBody !== undefined)
-              convertedBody = this.buildForwardBody(tokenNormalizerBody, requestFormat, selectedModelId);
-            else if (requestFormat === "anthropic") {
-              convertedBody = normalizeAnthropicRequestBeforeSend(
-                convertedBody,
-                selectedModelId,
-                normalizeRelayTokenNormalizerConfig(relayToken.normalizerConfig),
-              );
-            }
-
-            const reuseRawRequest = Boolean(
-              rawJsonBody &&
-                !composite &&
-                !requestFormatTransform &&
-                selectedModelId === normalizedRequestedModel &&
-                tokenNormalizerBody === undefined &&
-                convertedBody === forwardedBody &&
-                !autoInjectedStreamUsageOption,
-            );
-            // Evaluate the final wire body regardless of whether bytes can be reused.
+            const inputLimit =
+              (this.isMultipartRequest(req) ? resourceGuard.multipartBodyLimitMb : resourceGuard.jsonBodyLimitMb) *
+              1024 *
+              1024;
+            let convertedBody: any;
+            let autoInjectedStreamUsageOption = false;
             let wireBody: Buffer | undefined;
-            if (!Buffer.isBuffer(convertedBody) || reuseRawRequest || composite) {
-              const requestSafetyText = reuseRawRequest
-                ? rawJsonBody!.toString("utf8")
-                : Buffer.isBuffer(convertedBody)
-                  ? convertedBody.toString("utf8")
-                  : typeof convertedBody === "string"
-                    ? convertedBody
-                    : JSON.stringify(convertedBody);
-              const requestSafety = await contentSafetyService.evaluate("request", requestSafetyText, {
+            const canStreamBody =
+              stored &&
+              !composite &&
+              !requestFormatTransform &&
+              (stored.multipart || stored.projection?.complete) &&
+              tokenNormalizerBody === undefined &&
+              (requestFormat !== "anthropic" || !tokenNormalizerConfig.enabled) &&
+              typeof contentSafetyService.requiresBody === "function" &&
+              !(await contentSafetyService.requiresBody("request", {
                 userId: relayToken.userId,
                 tokenConfig: relayToken.contentSafetyConfig as any,
-              });
-              wireBody = reuseRawRequest
-                ? rawJsonBody
-                : Buffer.isBuffer(convertedBody)
-                  ? convertedBody
-                  : Buffer.from(requestSafetyText);
-              auditInputTokens += requestSafety.auditInputTokens;
-              auditOutputTokens += requestSafety.auditOutputTokens;
-              auditCost += requestSafety.auditCost;
-              auditDurationMs += requestSafety.auditDurationMs;
-              if (requestSafety.matched) {
-                await contentSafetyService.recordIncident({
-                  userId: relayToken.userId,
-                  relayTokenId: relayToken.id,
-                  requestId: this.getLogicalRequestId(req),
-                  direction: "request",
-                  evaluation: requestSafety,
-                  model: selectedModelName,
-                  channelId: channel.id,
-                  request: req,
-                });
-                if (requestSafety.action === "unreachable") throw new ContentSafetyBlockedError();
-                if (requestSafety.action === "blackhole") {
-                  try {
-                    convertedBody =
-                      typeof convertedBody === "string" ? requestSafety.text : JSON.parse(requestSafety.text);
-                    wireBody = Buffer.from(requestSafety.text);
-                  } catch {
-                    throw new ContentSafetyBlockedError();
+              }));
+            if (canStreamBody) {
+              convertedBody = this.buildForwardBody(req.body, requestFormat, selectedModelId);
+              ({ body: convertedBody, autoInjected: autoInjectedStreamUsageOption } = this.addOpenAIStreamUsageOption(
+                convertedBody,
+                requestFormat,
+                req.path,
+              ));
+              const changes: Record<string, unknown> = {};
+              if ((requestFormat !== "gemini" || "model" in req.body) && req.body.model !== selectedModelId)
+                changes.model = selectedModelId;
+              if (autoInjectedStreamUsageOption) changes.stream_options = convertedBody.stream_options;
+              const patches = stored.multipart
+                ? multipartRelayPatches(stored.multipart, selectedModelId, this.isOpenAIImageEditsPath(req.path))
+                : Object.keys(changes).length
+                  ? await jsonRootPatches(stored.payload, changes, requestSignal)
+                  : [];
+              wirePayload = patches.length
+                ? await captureRelayPayload(
+                    patchRelayPayload(stored.payload, patches, requestSignal),
+                    inputLimit,
+                    requestSignal,
+                  )
+                : stored.payload.retain();
+              const projection = stored.multipart
+                ? undefined
+                : patches.length
+                  ? await projectRelayJson(wirePayload, ["model", "stream", "stream_options"], requestSignal)
+                  : stored.projection;
+              setRelaySerializedLength(convertedBody, projection?.serializedLength ?? wirePayload.size);
+            } else {
+              await materializeRelayRequest(req);
+              let sourceBody = req.body;
+              if (composite?.ingressBody !== undefined) {
+                sourceBody = Buffer.isBuffer(composite.ingressBody)
+                  ? composite.ingressBody
+                  : structuredClone(composite.ingressBody);
+                for (let index = 0; index < composite.path.length - 1; index++) {
+                  const parent = composite.path[index]!;
+                  const step = modelRoute.steps[index]!;
+                  if (step.sourceFormat !== step.targetFormat)
+                    sourceBody = convertRelayRequest(
+                      sourceBody,
+                      step.sourceFormat as RelayConvertibleRequestFormat,
+                      step.targetFormat as RelayConvertibleRequestFormat,
+                    );
+                  sourceBody = this.buildForwardBody(sourceBody, step.targetFormat, step.outputModel);
+                  if (step.targetFormat === "anthropic")
+                    sourceBody = normalizeAnthropicRequestBeforeSend(
+                      sourceBody,
+                      step.outputModel,
+                      normalizeRelayTokenNormalizerConfig(parent.normalizerConfig),
+                    );
+                  const safety = await this.contentSafetyService.evaluate(
+                    "request",
+                    Buffer.isBuffer(sourceBody) ? sourceBody.toString("utf8") : JSON.stringify(sourceBody),
+                    { userId: parent.userId, tokenConfig: parent.contentSafetyConfig as any },
+                  );
+                  auditInputTokens += safety.auditInputTokens;
+                  auditOutputTokens += safety.auditOutputTokens;
+                  auditCost += safety.auditCost;
+                  auditDurationMs += safety.auditDurationMs;
+                  if (safety.matched)
+                    await this.contentSafetyService.recordIncident({
+                      userId: parent.userId,
+                      relayTokenId: parent.id,
+                      requestId: composite.requestId,
+                      direction: "request",
+                      evaluation: safety,
+                      model: step.outputModel,
+                      request: req,
+                    });
+                  if (safety.action === "unreachable") throw new ContentSafetyBlockedError();
+                  if (safety.action === "blackhole") {
+                    try {
+                      sourceBody = JSON.parse(safety.text);
+                    } catch {
+                      throw new ContentSafetyBlockedError();
+                    }
                   }
                 }
               }
-            }
+              let sourceForwardedBody = this.buildForwardBody(sourceBody, clientRequestFormat, selectedModelId);
+              if (
+                Buffer.isBuffer(sourceForwardedBody) &&
+                this.isMultipartRequest(req) &&
+                selectedModelId !== normalizedRequestedModel
+              ) {
+                sourceForwardedBody = this.normalizeOpenAIImageEditsMultipartBody(
+                  sourceForwardedBody,
+                  clientRequestFormat,
+                  req.path,
+                  this.getHeaderValue(req.headers, "content-type"),
+                  selectedModelId,
+                );
+              }
+              const forwardedBody = this.normalizeOpenAIImageEditsMultipartBody(
+                requestFormatTransform
+                  ? convertRelayRequest(
+                      sourceForwardedBody,
+                      clientRequestFormat as RelayConvertibleRequestFormat,
+                      requestFormat as RelayConvertibleRequestFormat,
+                    )
+                  : sourceForwardedBody,
+                requestFormat,
+                requestFormatTransform ? path : req.path,
+                this.getHeaderValue(req.headers, "content-type"),
+              );
+              ({ body: convertedBody, autoInjected: autoInjectedStreamUsageOption } = this.addOpenAIStreamUsageOption(
+                forwardedBody,
+                requestFormat,
+                req.path,
+              ));
+              if (tokenNormalizerBody !== undefined)
+                convertedBody = this.buildForwardBody(tokenNormalizerBody, requestFormat, selectedModelId);
+              else if (requestFormat === "anthropic") {
+                convertedBody = normalizeAnthropicRequestBeforeSend(
+                  convertedBody,
+                  selectedModelId,
+                  normalizeRelayTokenNormalizerConfig(relayToken.normalizerConfig),
+                );
+              }
 
-            wireBody ??= this.buildForwardBodyBuffer(convertedBody);
-            assertRelayRequestBodyCapacity(wireBody, req.headers?.["content-type"]);
+              const reuseRawRequest = Boolean(
+                rawJsonBody &&
+                  !composite &&
+                  !requestFormatTransform &&
+                  selectedModelId === normalizedRequestedModel &&
+                  tokenNormalizerBody === undefined &&
+                  convertedBody === forwardedBody &&
+                  !autoInjectedStreamUsageOption,
+              );
+              // Evaluate the final wire body regardless of whether bytes can be reused.
+
+              if (
+                relayPayloadStorageEnabled() &&
+                !Buffer.isBuffer(convertedBody) &&
+                typeof contentSafetyService.requiresBody === "function" &&
+                !(await contentSafetyService.requiresBody("request", {
+                  userId: relayToken.userId,
+                  tokenConfig: relayToken.contentSafetyConfig as any,
+                }))
+              ) {
+                wirePayload = await captureRelayPayload(relayJsonStream(convertedBody), inputLimit, requestSignal);
+              } else if (!Buffer.isBuffer(convertedBody) || reuseRawRequest || composite) {
+                const requestSafetyText = reuseRawRequest
+                  ? rawJsonBody!.toString("utf8")
+                  : Buffer.isBuffer(convertedBody)
+                    ? convertedBody.toString("utf8")
+                    : typeof convertedBody === "string"
+                      ? convertedBody
+                      : JSON.stringify(convertedBody);
+                const requestSafety = await contentSafetyService.evaluate("request", requestSafetyText, {
+                  userId: relayToken.userId,
+                  tokenConfig: relayToken.contentSafetyConfig as any,
+                });
+                wireBody = reuseRawRequest
+                  ? rawJsonBody
+                  : Buffer.isBuffer(convertedBody)
+                    ? convertedBody
+                    : Buffer.from(requestSafetyText);
+                auditInputTokens += requestSafety.auditInputTokens;
+                auditOutputTokens += requestSafety.auditOutputTokens;
+                auditCost += requestSafety.auditCost;
+                auditDurationMs += requestSafety.auditDurationMs;
+                if (requestSafety.matched) {
+                  await contentSafetyService.recordIncident({
+                    userId: relayToken.userId,
+                    relayTokenId: relayToken.id,
+                    requestId: this.getLogicalRequestId(req),
+                    direction: "request",
+                    evaluation: requestSafety,
+                    model: selectedModelName,
+                    channelId: channel.id,
+                    request: req,
+                  });
+                  if (requestSafety.action === "unreachable") throw new ContentSafetyBlockedError();
+                  if (requestSafety.action === "blackhole") {
+                    try {
+                      convertedBody =
+                        typeof convertedBody === "string" ? requestSafety.text : JSON.parse(requestSafety.text);
+                      wireBody = Buffer.from(requestSafety.text);
+                    } catch {
+                      throw new ContentSafetyBlockedError();
+                    }
+                  }
+                }
+              }
+
+              if (!wirePayload) wireBody ??= this.buildForwardBodyBuffer(convertedBody);
+
+              if (relayPayloadStorageEnabled()) {
+                wirePayload ??= await captureRelayPayload(Readable.from([wireBody!]), inputLimit, requestSignal);
+                wireBody = undefined;
+                // The original disk payload is the retry source; keep only billing metadata while waiting.
+                // Anthropic/composite bodies remain available for their compatibility retries.
+                if (!composite) {
+                  const metadata = await projectRelayJson(
+                    wirePayload,
+                    ["model", "stream", "stream_options"],
+                    requestSignal,
+                  ).catch(() => undefined);
+                  if (metadata?.complete)
+                    convertedBody = setRelaySerializedLength(metadata.fields, metadata.serializedLength);
+                  dematerializeRelayRequest(req);
+                }
+              }
+            }
+            assertRelayRequestBodyCapacity(
+              { length: wirePayload?.size ?? wireBody!.length },
+              req.headers?.["content-type"],
+            );
             const toolsWithCache = convertedBody?.tools?.filter((t: any) => t.cache_control).length || 0;
             const messagesWithCache = convertedBody?.messages?.filter((m: any) => m.cache_control).length || 0;
             const systemHasCache =
@@ -3602,7 +3726,7 @@ export class RelayProxyService {
 
             if (env.runtime.isDevelopment)
               logger.debug("Final request body to upstream API", {
-                body: JSON.stringify(convertedBody, null, 2),
+                bytes: wirePayload?.size ?? wireBody?.length,
               });
 
             if (isStreamRequested && res) {
@@ -3624,6 +3748,7 @@ export class RelayProxyService {
                     | undefined,
                   convertedBody,
                   bodyBuffer: wireBody,
+                  bodyPayload: wirePayload,
                   requestFormat,
                   relayGlobalMultiplier,
                   channelMultiplier,
@@ -3753,6 +3878,8 @@ export class RelayProxyService {
                     | ContextLengthMultiplierRule[]
                     | undefined,
                   convertedBody,
+                  bodyPayload: wirePayload,
+                  bodyBuffer: wireBody,
                   relayGlobalMultiplier,
                   channelMultiplier,
                   executionChannelId: channel.id,
@@ -3837,10 +3964,10 @@ export class RelayProxyService {
             setAIRequestLogContext(req.res ?? res, { failureStage: "upstream" });
             let firstPayloadTime: number | null = null;
             const maxResponseBytes = resourceGuard.maxUpstreamResponseBodyMb * 1024 * 1024;
-            const upstreamBody = wireBody;
+            const upstreamBody = wirePayload?.open(requestSignal) ?? wireBody!;
             delete headers["content-length"];
             delete headers["Content-Length"];
-            headers["Content-Length"] = upstreamBody.length;
+            headers["Content-Length"] = wirePayload?.size ?? wireBody!.length;
             const response = await this.relayChannelProbeLockService.withRead(
               channel.id,
               () => (
@@ -3872,28 +3999,62 @@ export class RelayProxyService {
                 messageParams: { limitMb: resourceGuard.maxUpstreamResponseBodyMb },
               });
             }
-            const streamedResponse = await this.readStreamBodyLimited(
-              response.data as Readable,
-              maxResponseBytes,
-              () => {
-                if (firstPayloadTime === null) firstPayloadTime = Date.now();
-              },
-            );
-            if (streamedResponse.truncated)
-              throw new PayloadTooLargeError(
-                `Upstream response body exceeds ${resourceGuard.maxUpstreamResponseBodyMb}MB`,
-                undefined,
-                {
-                  messageKey: "relayProxy.upstreamResponseTooLarge",
-                  messageParams: { limitMb: resourceGuard.maxUpstreamResponseBodyMb },
+            let streamedResponse: { buffer: Buffer; truncated: boolean; bytesRead: number } | undefined;
+            let responseText = "";
+            let projectedResponse = false;
+            if (relayPayloadStorageEnabled()) {
+              receivedPayload = await captureRelayPayload(
+                response.data as Readable,
+                maxResponseBytes,
+                requestSignal,
+                () => {
+                  if (firstPayloadTime === null) firstPayloadTime = Date.now();
                 },
               );
-            const responseText = streamedResponse.buffer.toString("utf8");
-            response.data = this.parseBufferedUpstreamBody(
-              streamedResponse.buffer,
-              response.headers || {},
-              responseText,
-            );
+              if (
+                response.status < 400 &&
+                !composite &&
+                !requestFormatTransform &&
+                isRelayJsonContentType(getUpstreamHeaderValue(response.headers, "content-type")) &&
+                typeof contentSafetyService.requiresBody === "function" &&
+                !(await contentSafetyService.requiresBody("response", {
+                  userId: relayToken.userId,
+                  tokenConfig: relayToken.contentSafetyConfig as any,
+                }))
+              ) {
+                const projection = await projectRelayJson(
+                  receivedPayload,
+                  ["usage", "usageMetadata"],
+                  requestSignal,
+                ).catch(() => undefined);
+                if (projection?.complete) {
+                  response.data = setRelaySerializedLength(projection.fields, projection.serializedLength);
+                  projectedResponse = true;
+                }
+              }
+              if (!projectedResponse)
+                streamedResponse = {
+                  buffer: await receivedPayload.readBuffer(maxResponseBytes, requestSignal),
+                  truncated: false,
+                  bytesRead: receivedPayload.size,
+                };
+            } else
+              streamedResponse = await this.readStreamBodyLimited(response.data as Readable, maxResponseBytes, () => {
+                if (firstPayloadTime === null) firstPayloadTime = Date.now();
+              });
+            if (streamedResponse?.truncated)
+              throw new PayloadTooLargeError("Upstream response body exceeds the response limit", undefined, {
+                messageKey: "relayProxy.upstreamResponseTooLarge",
+                messageParams: { limitMb: resourceGuard.maxUpstreamResponseBodyMb },
+              });
+            if (streamedResponse) {
+              responseText = streamedResponse.buffer.toString("utf8");
+              response.data = this.parseBufferedUpstreamBody(
+                streamedResponse.buffer,
+                response.headers || {},
+                responseText,
+              );
+            }
             let rawResponseEligible =
               response.status < 400 &&
               isRelayJsonContentType(getUpstreamHeaderValue(response.headers, "content-type")) &&
@@ -3906,7 +4067,10 @@ export class RelayProxyService {
               durationMs: Date.now() - startTime,
               error: response.status >= 400 ? response.data : undefined,
             });
-            if (typeof response.data === "string" || (response.data && typeof response.data === "object")) {
+            if (
+              !projectedResponse &&
+              (typeof response.data === "string" || (response.data && typeof response.data === "object"))
+            ) {
               const responseSafetyText = responseText;
               const responseSafety = await contentSafetyService.evaluate("response", responseSafetyText, {
                 userId: relayToken.userId,
@@ -3945,7 +4109,7 @@ export class RelayProxyService {
 
             if (isErrorResponse && requestFormat === "anthropic" && !tokenNormalizerRetried) {
               const rectified = rectifyAnthropicRequestForError(
-                convertedBody,
+                wirePayload ? await readRelayJson(wirePayload) : convertedBody,
                 this.extractUpstreamErrorMessage(response.data, response.status),
                 tokenNormalizerConfig,
               );
@@ -4246,8 +4410,14 @@ export class RelayProxyService {
               originalModelName: relayOriginalRequestedModel,
             });
 
+            const outgoingPayload = rawResponseEligible && !requestFormatTransform ? receivedPayload : undefined;
+            if (outgoingPayload) receivedPayload = undefined; // Transfer ownership to the HTTP response.
             return {
-              rawBody: rawResponseEligible && !requestFormatTransform ? streamedResponse.buffer : undefined,
+              rawPayload: outgoingPayload,
+              rawBody:
+                rawResponseEligible && !requestFormatTransform && !outgoingPayload
+                  ? streamedResponse?.buffer
+                  : undefined,
               status: response.status,
               headers: this.withRequestIdHeader(req, response.headers),
               data: requestFormatTransform
@@ -4478,6 +4648,10 @@ export class RelayProxyService {
 
             throw error;
           } finally {
+            // An unmodified ingress handle owns a separate reference from the request scope.
+            if (wirePayload === relayStoredRequest(req)?.payload) await wirePayload?.release();
+            else await releaseRelayPayload(wirePayload);
+            await releaseRelayPayload(receivedPayload);
             if (requestAgents !== directUpstreamAgents) {
               requestAgents.httpAgent.destroy();
               if (requestAgents.httpsAgent !== requestAgents.httpAgent) requestAgents.httpsAgent.destroy();
@@ -4557,7 +4731,7 @@ export class RelayProxyService {
     if (reqBody)
       if (Buffer.isBuffer(reqBody)) requestTokens = Math.ceil(reqBody.length / 4);
       else {
-        requestTokens = Math.ceil(jsonSerializedLength(reqBody) / 4);
+        requestTokens = Math.ceil((relaySerializedLength(reqBody) ?? jsonSerializedLength(reqBody)) / 4);
       }
 
     if (resBody?.usage && typeof resBody.usage === "object") {
@@ -4626,7 +4800,7 @@ export class RelayProxyService {
     if (resBody?.__relayForwardedResponseByteLength != null)
       responseTokens = Math.ceil(Number(resBody.__relayForwardedResponseByteLength || 0) / 4);
     else if (resBody) {
-      responseTokens = Math.ceil(jsonSerializedLength(resBody) / 4);
+      responseTokens = Math.ceil((relaySerializedLength(resBody) ?? jsonSerializedLength(resBody)) / 4);
     }
 
     return {

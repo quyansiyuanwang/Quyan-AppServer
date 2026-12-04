@@ -1,11 +1,17 @@
 import { SystemLogStatisticsAccumulator, formatDateKey, startOfDay, endOfDay } from "./system-log-statistics";
 import os from "os";
-import { IAM_SERVER_LOG_FILE_NAME_PATTERN } from "@quyan/shared";
+import {
+  listServerLogNames,
+  openServerLogFile,
+  parseServerLogName,
+  serverLogDirectory,
+  statServerLogFile,
+} from "@/util/server-log-files";
+import type { FileHandle } from "node:fs/promises";
 import { PlatformManagementReadIamService } from "./platform-management-read-iam.service";
 import { platformSystemArn } from "@/iam/resources/platform-system-resources";
 import type { TypedRequest } from "@/types/express";
 import path from "path";
-import fs from "fs-extra";
 import { createInterface } from "readline";
 import { createGunzip } from "zlib";
 import type { JsonValue } from "@prisma/client/runtime/library";
@@ -159,8 +165,6 @@ function sortFilterOptions(items: ConsumptionStatsFilterOptionDTO[]): Consumptio
   return items.sort((a, b) => a.label.localeCompare(b.label) || a.key.localeCompare(b.key));
 }
 
-const SERVER_LOG_FILE_PATTERN = IAM_SERVER_LOG_FILE_NAME_PATTERN;
-
 function parseHeaderContentLength(headers: unknown): number | null {
   if (!headers || typeof headers !== "object" || Array.isArray(headers)) return null;
 
@@ -204,7 +208,7 @@ function pushBoundedLine(lines: string[], line: string, limit: number): void {
 }
 
 async function readServerLogTail(
-  filePath: string,
+  file: FileHandle,
   compressed: boolean,
   lineLimit: number,
   searchTerm: string,
@@ -213,8 +217,9 @@ async function readServerLogTail(
   matchedLineCount: number;
   lines: string[];
 }> {
-  const fileStream = fs.createReadStream(filePath);
+  const fileStream = file.createReadStream({ autoClose: false });
   const input = compressed ? fileStream.pipe(createGunzip()) : fileStream;
+  if (compressed) fileStream.on("error", (error) => input.destroy(error));
   const reader = createInterface({ input, crlfDelay: Infinity });
 
   let totalLineCount = 0;
@@ -232,6 +237,8 @@ async function readServerLogTail(
     }
   } finally {
     reader.close();
+    input.destroy();
+    if (compressed) fileStream.destroy();
   }
 
   return {
@@ -359,7 +366,7 @@ function resolveResponseSizeInfo(log: { requestHeaders?: unknown; response?: unk
 export class SystemService {
   private static instance: SystemService | null = null;
   private startedAt: number;
-  private readonly logsDir = path.join(env.runtime.cwd, "logs");
+  private readonly logsDir = serverLogDirectory(env.runtime);
   private readonly configService = ConfigService.getInstance();
 
   private constructor(
@@ -560,15 +567,16 @@ export class SystemService {
     lines: number = 200,
     search?: string,
   ): Promise<ServerLogContentDTO | null> {
-    const file = await this.findServerLogFile(fileName);
+    const file = await this.buildServerLogFileInfo(fileName);
     if (!file) return null;
-
-    const filePath = path.join(this.logsDir, file.name);
-    if (!(await fs.pathExists(filePath))) return null;
+    const handle = await openServerLogFile(path.join(this.logsDir, file.name));
+    if (!handle) return null;
 
     const searchable = (search || "").trim().toLowerCase();
     const lineLimit = Math.max(1, Math.min(lines, 2000));
-    const result = await readServerLogTail(filePath, file.compressed, lineLimit, searchable);
+    const result = await readServerLogTail(handle, file.compressed, lineLimit, searchable).finally(() =>
+      handle.close(),
+    );
 
     return {
       file,
@@ -582,14 +590,8 @@ export class SystemService {
   }
 
   private async listServerLogFiles(type?: ServerLogType): Promise<ServerLogFileInfoDTO[]> {
-    if (!(await fs.pathExists(this.logsDir))) return [];
-
-    const fileNames = await fs.readdir(this.logsDir);
-    const matchedFiles = fileNames.filter((fileName) => {
-      const match = SERVER_LOG_FILE_PATTERN.exec(fileName);
-      if (!match) return false;
-      return type ? match[1] === type : true;
-    });
+    const fileNames = await listServerLogNames(this.logsDir);
+    const matchedFiles = type ? fileNames.filter((name) => parseServerLogName(name)?.type === type) : fileNames;
 
     const files = await Promise.all(matchedFiles.map((fileName) => this.buildServerLogFileInfo(fileName)));
 
@@ -602,28 +604,17 @@ export class SystemService {
       });
   }
 
-  private async findServerLogFile(fileName: string): Promise<ServerLogFileInfoDTO | null> {
-    const baseName = path.basename(fileName);
-    if (!SERVER_LOG_FILE_PATTERN.test(baseName)) return null;
-
-    return this.buildServerLogFileInfo(baseName);
-  }
-
   private async buildServerLogFileInfo(fileName: string): Promise<ServerLogFileInfoDTO | null> {
-    const match = SERVER_LOG_FILE_PATTERN.exec(fileName);
-    if (!match) return null;
-
-    const filePath = path.join(this.logsDir, fileName);
-    if (!(await fs.pathExists(filePath))) return null;
-
-    const stat = await fs.stat(filePath);
-    if (!stat.isFile()) return null;
+    const parsed = parseServerLogName(fileName);
+    if (!parsed) return null;
+    const stat = await statServerLogFile(path.join(this.logsDir, fileName));
+    if (!stat) return null;
 
     return {
       name: fileName,
-      type: match[1] as ServerLogType,
-      date: match[2],
-      compressed: fileName.endsWith(".gz"),
+      type: parsed.type,
+      date: parsed.date,
+      compressed: parsed.compressed,
       sizeBytes: stat.size,
       modifiedTime: stat.mtime.toISOString(),
     };

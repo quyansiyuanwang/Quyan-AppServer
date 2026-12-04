@@ -1,4 +1,5 @@
 import { AIRequestLogWriter } from "./ai-request-log-writer";
+import { relayStoredRequest } from "@/util/relay/relay-request-payload";
 import type { Request, Response } from "express";
 import { Prisma } from "@prisma/client";
 import {
@@ -60,10 +61,12 @@ export class AIRequestLogService {
     const context = initialContext;
     let omission: AIRequestLogOmissionReason | null = context.bodyOmissionReason ?? null;
     let body: unknown;
+    const storedRequest = relayStoredRequest(req);
     if (res.statusCode === 413) omission = "request-too-large";
     else if (!omission && !context.userId) omission = "unknown-identity";
     if (!omission) {
-      if (Buffer.isBuffer(req.body)) {
+      if (storedRequest) body = storedRequest.auditBody;
+      else if (Buffer.isBuffer(req.body)) {
         if (/json/i.test(String(req.headers["content-type"] || ""))) {
           try {
             body =
@@ -79,7 +82,7 @@ export class AIRequestLogService {
     const requestPayload = this.preparePayload(
       omission ? undefined : body,
       AI_REQUEST_LOG_LIMITS.requestBodyBytes,
-      Buffer.isBuffer(req.body) ? req.body.byteLength : undefined,
+      storedRequest?.payload.size ?? (Buffer.isBuffer(req.body) ? req.body.byteLength : undefined),
     );
     const responsePayload = this.preparePayload(
       omission ? undefined : responseBody,
@@ -112,7 +115,7 @@ export class AIRequestLogService {
       durationMs: Math.max(0, Math.round(durationMs)),
       requestSizeBytes: requestSize,
       responseSizeBytes: responsePayload.byteSize,
-      requestTruncated: requestPayload.truncated,
+      requestTruncated: requestPayload.truncated || this.hasTruncationMarker(body),
       responseTruncated: responsePayload.truncated || this.hasTruncationMarker(responseBody),
       bodyOmissionReason: omission,
       isStreaming:

@@ -9,6 +9,7 @@ import { ApiError, ValidationError, TooManyRequestsError, ResourceLockedError } 
 import { ValidateError } from "@tsoa/runtime";
 import { getLogger, LogCategory } from "@/util/logger";
 import { env } from "@/config/env";
+import { isProbeAccountCredentialWrite } from "@/config/logging";
 import { translateMessage } from "@/locales";
 import { problemFromTsoaEnumField, problemFromTsoaField, type ValidationProblem } from "@/util/validation-problems";
 import { resolveResponseLocale, sendApplicationError, type ApplicationErrorInit } from "@/util/response-renderer";
@@ -86,6 +87,23 @@ export function exceptionMiddleware(err: Error, req: Request, res: Response, nex
   // A completed response or an in-progress 413 must not be reset by a late parser/upstream error.
   if (res.writableEnded || hasPendingRequestSizeRefusal(res)) return;
   if (res.headersSent) return next(err);
+
+  // The JSON parser can include a fragment of a credential write in its error message.
+  if (
+    isProbeAccountCredentialWrite(req.method, req.path) &&
+    (err as Error & { type?: string }).type === "entity.parse.failed"
+  ) {
+    sendApplicationError(
+      res,
+      {
+        statusCode: HttpStatusCode.BadRequest,
+        code: CustomCode.VALIDATION_FAILED,
+        descriptor: { key: "errors.badRequest" },
+      },
+      req,
+    );
+    return;
+  }
 
   // JWT 相关错误是正常的业务流程，不记录日志
   const auditContext = getAIRequestLogContext(res);

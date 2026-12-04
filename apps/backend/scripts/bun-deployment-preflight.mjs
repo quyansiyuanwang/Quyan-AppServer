@@ -1,4 +1,5 @@
-import { execFileSync } from "child_process";
+import { execFileSync, spawnSync } from "child_process";
+import dotenv from "dotenv";
 import fs from "fs";
 import path from "path";
 import { createRequire } from "module";
@@ -103,26 +104,6 @@ function resolveEnvFilePath() {
   return path.isAbsolute(raw) ? raw : path.resolve(projectRoot, raw);
 }
 
-function parseEnvFile(filePath) {
-  const content = fs.readFileSync(filePath, "utf8");
-  const values = new Map();
-
-  for (const rawLine of content.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith("#")) continue;
-
-    const normalized = line.startsWith("export ") ? line.slice(7).trim() : line;
-    const separatorIndex = normalized.indexOf("=");
-    if (separatorIndex <= 0) continue;
-
-    const key = normalized.slice(0, separatorIndex).trim();
-    const value = normalized.slice(separatorIndex + 1).trim();
-    values.set(key, value);
-  }
-
-  return values;
-}
-
 function checkPm2Binary() {
   try {
     const pm2PackageJsonPath = require.resolve("pm2/package.json");
@@ -223,20 +204,16 @@ if (!envFilePath) {
   report("fail", "Production ENV_FILE_PATH is not configured", `Config file: ${ecosystemConfigPath}`);
 } else if (path.basename(envFilePath) !== ".env") {
   failed += 1;
-  report(
-    "fail",
-    'Production ENV_FILE_PATH basename must be ".env"',
-    `Current value: ${envFilePath}`,
-  );
+  report("fail", 'Production ENV_FILE_PATH basename must be ".env"', `Current value: ${envFilePath}`);
 } else if (!fs.existsSync(envFilePath)) {
   failed += 1;
   report("fail", "Production env file missing", envFilePath);
 } else {
   report("pass", "Production env file exists", envFilePath);
 
-  const envValues = parseEnvFile(envFilePath);
+  const envValues = dotenv.parse(fs.readFileSync(envFilePath));
   const missingKeys = requiredEnvKeys.filter((key) => {
-    const rawValue = envValues.get(key);
+    const rawValue = process.env[key] ?? envValues[key];
     return !String(rawValue || "").trim();
   });
 
@@ -247,12 +224,34 @@ if (!envFilePath) {
     report("fail", "Required production env keys missing", missingKeys.join(", "));
   }
 
-  const nodeEnvValue = String(envValues.get("NODE_ENV") || "").trim();
+  const nodeEnvValue = String(envValues.NODE_ENV || "").trim();
   if (nodeEnvValue === "production") {
     report("pass", 'NODE_ENV is set to "production" in env file');
   } else {
     warned += 1;
-    report("warn", 'NODE_ENV is not "production" in env file', `Current value: ${nodeEnvValue || "<empty>"}`);
+    report(
+      "warn",
+      'NODE_ENV is not "production" in env file',
+      "PM2 sets NODE_ENV=production when using --env production",
+    );
+  }
+
+  const role = process.env.APPSERVER_NODE_ROLE ?? envValues.APPSERVER_NODE_ROLE ?? "primary";
+  const sharedLogging =
+    (process.env.SERVER_LOG_DIR ?? envValues.SERVER_LOG_DIR) ||
+    (process.env.SERVER_LOG_NODE_ID ?? envValues.SERVER_LOG_NODE_ID);
+  if (failed === 0 && (role !== "primary" || sharedLogging)) {
+    const result = spawnSync("bun", ["--no-env-file", "./scripts/relay-node-preflight.ts"], {
+      cwd: projectRoot,
+      env: { ...process.env, NODE_ENV: "production", ENV_FILE_PATH: envFilePath },
+      stdio: "inherit",
+      timeout: 50_000,
+    });
+    if (result.status === 0) report("pass", "Shared-node deployment configuration checked");
+    else {
+      failed += 1;
+      report("fail", "Shared-node preflight failed or timed out");
+    }
   }
 }
 

@@ -19,9 +19,19 @@
     </div>
     <el-table :data="items" v-loading="loading" row-key="id">
       <el-table-column prop="name" :label="i18ns.t('relay.channelName')" min-width="170" />
+      <el-table-column :label="i18ns.t('relay.probeAccountSource')" min-width="160">
+        <template #default="{ row }">{{
+          i18ns.t(
+            row.credentialSource === 'static'
+              ? 'relay.probeAccountStaticSource'
+              : 'relay.probeAccountLoginSource',
+          )
+        }}</template>
+      </el-table-column>
       <el-table-column :label="i18ns.t('relay.probeAccountSession')" width="130">
         <template #default="{ row }"
-          ><el-tag :type="row.cached ? 'success' : 'info'">{{
+          ><span v-if="row.credentialSource === 'static'">—</span
+          ><el-tag v-else :type="row.cached ? 'success' : 'info'">{{
             row.cached ? i18ns.t('yes') : i18ns.t('no')
           }}</el-tag></template
         >
@@ -36,9 +46,14 @@
           <el-button link type="primary" @click="editor.edit(row.id)">{{
             i18ns.t('edit')
           }}</el-button>
-          <el-button link type="primary" :disabled="busyId === row.id" @click="refresh(row.id)">{{
-            i18ns.t('relay.probeAccountRefresh')
-          }}</el-button>
+          <el-button
+            v-if="row.credentialSource !== 'static'"
+            link
+            type="primary"
+            :disabled="busyId === row.id"
+            @click="refresh(row.id)"
+            >{{ i18ns.t('relay.probeAccountRefresh') }}</el-button
+          >
           <el-button link type="danger" :disabled="busyId === row.id" @click="remove(row.id)">{{
             i18ns.t('delete')
           }}</el-button>
@@ -65,7 +80,7 @@
     >
       <div v-loading="editorLoading">
         <el-alert
-          v-if="editingId"
+          v-if="editingId && form.credentialSource === 'login' && !editor.switchingSource.value"
           type="info"
           :closable="false"
           :title="i18ns.t('relay.probeAccountRetainHelp')"
@@ -75,231 +90,290 @@
           <el-form-item :label="i18ns.t('relay.channelName')"
             ><el-input v-model.trim="form.name" maxlength="100"
           /></el-form-item>
-          <div class="account-section-heading">
-            <span>1 · {{ i18ns.t('relay.probeAccountConnection') }}</span
-            ><el-button link @click="editor.applyNewApiPreset">New API 0.12+</el-button
-            ><el-button link @click="editor.applyPasswordPreset">{{
-              i18ns.t('relay.probeAccountPasswordPreset')
-            }}</el-button>
-          </div>
-          <template v-if="editor.newApiPreset.value">
+          <el-form-item :label="i18ns.t('relay.probeAccountSource')">
+            <el-radio-group v-model="form.credentialSource">
+              <el-radio-button value="login">{{
+                i18ns.t('relay.probeAccountLoginSource')
+              }}</el-radio-button>
+              <el-radio-button value="static">{{
+                i18ns.t('relay.probeAccountStaticSource')
+              }}</el-radio-button>
+            </el-radio-group>
+          </el-form-item>
+          <el-alert
+            v-if="editor.switchingSource.value"
+            type="warning"
+            :closable="false"
+            class="mb-3"
+            :title="
+              i18ns.t(
+                form.credentialSource === 'static'
+                  ? 'relay.probeAccountSwitchStatic'
+                  : 'relay.probeAccountSwitchLogin',
+                { token: '{{accountToken}}' },
+              )
+            "
+          />
+          <template v-if="form.credentialSource === 'static'">
             <el-alert
               type="info"
               :closable="false"
-              :title="i18ns.t('relay.probeNewApiPresetHelp')"
               class="mb-3"
+              :title="i18ns.t('relay.probeStaticKeyHelp', { token: '{{accountToken}}' })"
             />
-            <el-form-item :label="i18ns.t('relay.probePanelOrigin')" required
-              ><el-input
-                v-model.trim="editor.panelOrigin.value"
-                placeholder="https://panel.example.com"
-            /></el-form-item>
-          </template>
-          <div class="account-connection">
-            <el-form-item :label="i18ns.t('relay.probeAccountMethod')"
-              ><el-select v-model="form.method"
-                ><el-option value="POST" label="POST" /><el-option
-                  value="GET"
-                  label="GET" /></el-select
-            ></el-form-item>
-            <el-form-item :label="i18ns.t('relay.probeAccountUrl')"
-              ><el-input
-                v-model.trim="form.url"
-                :placeholder="
-                  editor.isSaved(['url'])
-                    ? i18ns.t('relay.probeAccountSavedValue')
-                    : 'https://example.com/login'
-                "
-            /></el-form-item>
-          </div>
-          <el-form-item :label="i18ns.t('relay.probeAccountBody')">
-            <ProbeKeyValueEditor
-              v-model="form.body"
-              value-mode="json"
-              :saved-keys="editor.savedKeys('body')"
-              :empty-text="i18ns.t('relay.probeAccountNoFields')"
-              :key-placeholder="i18ns.t('relay.channelProbeCredentialName')"
-              :value-placeholder="i18ns.t('relay.channelProbeCredentialValue')"
-            />
-          </el-form-item>
-          <el-collapse>
-            <el-collapse-item :title="i18ns.t('relay.probeAccountRequestAdvanced')" name="request">
-              <el-form-item :label="i18ns.t('relay.probeAccountHeaders')"
-                ><ProbeKeyValueEditor
-                  v-model="form.headers"
-                  :saved-keys="editor.savedKeys('headers')"
-                  :empty-text="i18ns.t('relay.probeAccountNoFields')"
-                  key-placeholder="Authorization"
-                  value-placeholder="Bearer {{panelToken}}"
-              /></el-form-item>
-              <el-form-item :label="i18ns.t('relay.probeAccountQuery')"
-                ><ProbeKeyValueEditor
-                  v-model="form.query"
-                  :saved-keys="editor.savedKeys('query')"
-                  :empty-text="i18ns.t('relay.probeAccountNoFields')"
-                  :key-placeholder="i18ns.t('relay.channelProbeCredentialName')"
-                  :value-placeholder="i18ns.t('relay.channelProbeCredentialValue')"
-              /></el-form-item>
-            </el-collapse-item>
-          </el-collapse>
-          <div class="account-section-heading">
-            2 · {{ i18ns.t('relay.channelProbeCredentials') }}
-          </div>
-          <el-alert
-            type="info"
-            :closable="false"
-            :title="i18ns.t('relay.probeAccountCredentialHelp')"
-            class="mb-3"
-          />
-          <el-empty
-            v-if="!credentialNames.length"
-            :description="i18ns.t('relay.probeAccountNoVariables')"
-            :image-size="52"
-          />
-          <div class="account-grid">
-            <el-form-item
-              v-for="name in credentialNames"
-              :key="name"
-              :label="name"
-              :required="!savedCredentialNames.includes(name)"
-            >
+            <el-form-item label="Access Key" :required="!editor.keepsStaticKey.value">
               <el-input
-                v-model="credentials[name]"
+                v-model="editor.staticAccessToken.value"
                 type="password"
-                show-password
                 autocomplete="new-password"
+                maxlength="8000"
                 :placeholder="
-                  savedCredentialNames.includes(name)
-                    ? i18ns.t('relay.probeAccountSavedValue')
-                    : i18ns.t('relay.channelProbeCredentialValue')
+                  editor.keepsStaticKey.value ? i18ns.t('relay.probeAccountSavedValue') : undefined
                 "
               />
             </el-form-item>
-          </div>
-          <div class="account-section-heading">
-            3 · {{ i18ns.t('relay.probeAccountSessionSettings') }}
-          </div>
-          <div class="account-grid">
-            <el-form-item
-              :label="i18ns.t('relay.probeAccountTokenPath')"
-              :required="!form.tokenField"
-              ><el-input
-                v-model.trim="form.tokenPath"
-                placeholder="data.token"
-                :disabled="Boolean(form.tokenField)"
-            /></el-form-item>
-            <el-form-item :label="i18ns.t('relay.probeAccountFallbackTtl')"
-              ><el-input-number v-model="form.fallbackTtlSeconds" :min="60" :max="86400"
-            /></el-form-item>
-          </div>
-          <el-collapse>
-            <el-collapse-item :title="i18ns.t('relay.probeSessionFields')" name="fields">
+            <el-form-item :label="i18ns.t('relay.probeSessionAllowedOrigins')" required>
+              <el-select
+                v-model="form.allowedOrigins"
+                multiple
+                filterable
+                allow-create
+                default-first-option
+                :multiple-limit="5"
+                placeholder="https://panel.example.com"
+              />
+            </el-form-item>
+          </template>
+          <template v-else>
+            <div class="account-section-heading">
+              <span>1 · {{ i18ns.t('relay.probeAccountConnection') }}</span
+              ><el-button link @click="editor.applyNewApiPreset">New API 0.12+</el-button
+              ><el-button link @click="editor.applyPasswordPreset">{{
+                i18ns.t('relay.probeAccountPasswordPreset')
+              }}</el-button>
+            </div>
+            <template v-if="editor.newApiPreset.value">
               <el-alert
                 type="info"
                 :closable="false"
-                :title="i18ns.t('relay.probeSessionFieldsHelp')"
+                :title="i18ns.t('relay.probeNewApiPresetHelp')"
                 class="mb-3"
               />
-              <el-form-item :label="i18ns.t('relay.probeSessionFields')"
-                ><ProbePanelSessionFields v-model="form.sessionFields"
+              <el-form-item :label="i18ns.t('relay.probePanelOrigin')" required
+                ><el-input
+                  v-model.trim="editor.panelOrigin.value"
+                  placeholder="https://panel.example.com"
               /></el-form-item>
-              <el-form-item :label="i18ns.t('relay.probeSessionTokenField')">
-                <el-select
-                  v-model="form.tokenField"
-                  clearable
-                  :placeholder="i18ns.t('relay.probeAccountTokenPath')"
-                  ><el-option
-                    v-for="field in form.sessionFields.filter((field) => field.name)"
-                    :key="field.name"
-                    :value="field.name"
-                    :label="field.name"
-                /></el-select>
-              </el-form-item>
-              <el-form-item :label="i18ns.t('relay.probeSessionAllowedOrigins')"
-                ><el-select
-                  v-model="form.allowedOrigins"
-                  multiple
-                  filterable
-                  allow-create
-                  default-first-option
+            </template>
+            <div class="account-connection">
+              <el-form-item :label="i18ns.t('relay.probeAccountMethod')"
+                ><el-select v-model="form.method"
+                  ><el-option value="POST" label="POST" /><el-option
+                    value="GET"
+                    label="GET" /></el-select
+              ></el-form-item>
+              <el-form-item :label="i18ns.t('relay.probeAccountUrl')"
+                ><el-input
+                  v-model.trim="form.url"
+                  :placeholder="
+                    editor.isSaved(['url'])
+                      ? i18ns.t('relay.probeAccountSavedValue')
+                      : 'https://example.com/login'
+                  "
               /></el-form-item>
-            </el-collapse-item>
-            <el-collapse-item :title="i18ns.t('relay.probeSessionRefresh')" name="refresh">
-              <el-switch
-                v-model="form.refreshEnabled"
-                :active-text="i18ns.t('relay.probeSessionRefreshEnabled')"
+            </div>
+            <el-form-item :label="i18ns.t('relay.probeAccountBody')">
+              <ProbeKeyValueEditor
+                v-model="form.body"
+                value-mode="json"
+                :saved-keys="editor.savedKeys('body')"
+                :empty-text="i18ns.t('relay.probeAccountNoFields')"
+                :key-placeholder="i18ns.t('relay.channelProbeCredentialName')"
+                :value-placeholder="i18ns.t('relay.channelProbeCredentialValue')"
               />
-              <template v-if="form.refreshEnabled">
-                <div class="account-connection mt-3">
-                  <el-form-item :label="i18ns.t('relay.probeAccountMethod')"
-                    ><el-select v-model="form.refreshMethod"
-                      ><el-option value="POST" label="POST" /><el-option
-                        value="GET"
-                        label="GET" /></el-select
-                  ></el-form-item>
-                  <el-form-item :label="i18ns.t('relay.probeSessionRefreshUrl')"
-                    ><el-input
-                      v-model.trim="form.refreshUrl"
-                      :placeholder="
-                        editor.refreshUrlSaved.value
-                          ? i18ns.t('relay.probeAccountSavedValue')
-                          : 'https://example.com/refresh'
-                      "
-                  /></el-form-item>
-                </div>
+            </el-form-item>
+            <el-collapse>
+              <el-collapse-item
+                :title="i18ns.t('relay.probeAccountRequestAdvanced')"
+                name="request"
+              >
                 <el-form-item :label="i18ns.t('relay.probeAccountHeaders')"
                   ><ProbeKeyValueEditor
-                    v-model="form.refreshHeaders"
-                    :saved-keys="editor.savedRefreshKeys('headers')"
+                    v-model="form.headers"
+                    :saved-keys="editor.savedKeys('headers')"
                     :empty-text="i18ns.t('relay.probeAccountNoFields')"
                     key-placeholder="Authorization"
-                    value-placeholder="Bearer {{account.accessToken}}"
+                    value-placeholder="Bearer {{panelToken}}"
                 /></el-form-item>
                 <el-form-item :label="i18ns.t('relay.probeAccountQuery')"
                   ><ProbeKeyValueEditor
-                    v-model="form.refreshQuery"
-                    :saved-keys="editor.savedRefreshKeys('query')"
+                    v-model="form.query"
+                    :saved-keys="editor.savedKeys('query')"
                     :empty-text="i18ns.t('relay.probeAccountNoFields')"
                     :key-placeholder="i18ns.t('relay.channelProbeCredentialName')"
                     :value-placeholder="i18ns.t('relay.channelProbeCredentialValue')"
                 /></el-form-item>
-                <el-form-item :label="i18ns.t('relay.probeAccountBody')"
-                  ><ProbeKeyValueEditor
-                    v-model="form.refreshBody"
-                    value-mode="json"
-                    :saved-keys="editor.savedRefreshKeys('body')"
-                    :empty-text="i18ns.t('relay.probeAccountNoFields')"
-                    :key-placeholder="i18ns.t('relay.channelProbeCredentialName')"
-                    :value-placeholder="i18ns.t('relay.channelProbeCredentialValue')"
+              </el-collapse-item>
+            </el-collapse>
+            <div class="account-section-heading">
+              2 · {{ i18ns.t('relay.channelProbeCredentials') }}
+            </div>
+            <el-alert
+              type="info"
+              :closable="false"
+              :title="i18ns.t('relay.probeAccountCredentialHelp')"
+              class="mb-3"
+            />
+            <el-empty
+              v-if="!credentialNames.length"
+              :description="i18ns.t('relay.probeAccountNoVariables')"
+              :image-size="52"
+            />
+            <div class="account-grid">
+              <el-form-item
+                v-for="name in credentialNames"
+                :key="name"
+                :label="name"
+                :required="!savedCredentialNames.includes(name)"
+              >
+                <el-input
+                  v-model="credentials[name]"
+                  type="password"
+                  show-password
+                  autocomplete="new-password"
+                  :placeholder="
+                    savedCredentialNames.includes(name)
+                      ? i18ns.t('relay.probeAccountSavedValue')
+                      : i18ns.t('relay.channelProbeCredentialValue')
+                  "
+                />
+              </el-form-item>
+            </div>
+            <div class="account-section-heading">
+              3 · {{ i18ns.t('relay.probeAccountSessionSettings') }}
+            </div>
+            <div class="account-grid">
+              <el-form-item
+                :label="i18ns.t('relay.probeAccountTokenPath')"
+                :required="!form.tokenField"
+                ><el-input
+                  v-model.trim="form.tokenPath"
+                  placeholder="data.token"
+                  :disabled="Boolean(form.tokenField)"
+              /></el-form-item>
+              <el-form-item :label="i18ns.t('relay.probeAccountFallbackTtl')"
+                ><el-input-number v-model="form.fallbackTtlSeconds" :min="60" :max="86400"
+              /></el-form-item>
+            </div>
+            <el-collapse>
+              <el-collapse-item :title="i18ns.t('relay.probeSessionFields')" name="fields">
+                <el-alert
+                  type="info"
+                  :closable="false"
+                  :title="i18ns.t('relay.probeSessionFieldsHelp')"
+                  class="mb-3"
+                />
+                <el-form-item :label="i18ns.t('relay.probeSessionFields')"
+                  ><ProbePanelSessionFields v-model="form.sessionFields"
                 /></el-form-item>
-                <el-form-item :label="i18ns.t('relay.probeSessionRefreshTtl')"
-                  ><el-input-number v-model="form.refreshTtlSeconds" :min="60" :max="86400"
-                /></el-form-item>
-              </template>
-            </el-collapse-item>
-            <el-collapse-item :title="i18ns.t('relay.probeAccountExpiryAdvanced')" name="expiry">
-              <div class="account-grid">
-                <el-form-item :label="i18ns.t('relay.probeAccountExpiresPath')"
-                  ><el-input v-model.trim="form.expiresPath" placeholder="data.expires_in"
-                /></el-form-item>
-                <el-form-item :label="i18ns.t('relay.probeAccountExpiresMode')"
-                  ><el-select v-model="form.expiresMode" clearable
+                <el-form-item :label="i18ns.t('relay.probeSessionTokenField')">
+                  <el-select
+                    v-model="form.tokenField"
+                    clearable
+                    :placeholder="i18ns.t('relay.probeAccountTokenPath')"
                     ><el-option
-                      value="seconds"
-                      :label="i18ns.t('relay.probeAccountSeconds')" /><el-option
-                      value="iso"
-                      label="ISO 8601" /><el-option
-                      value="unixSeconds"
-                      :label="i18ns.t('relay.probeSessionUnixSeconds')" /><el-option
-                      value="unixMillis"
-                      :label="i18ns.t('relay.probeSessionUnixMillis')" /></el-select
-                ></el-form-item>
-                <el-form-item :label="i18ns.t('relay.probeAccountLoginInterval')"
-                  ><el-input-number v-model="form.minLoginIntervalSeconds" :min="1" :max="86400"
+                      v-for="field in form.sessionFields.filter((field) => field.name)"
+                      :key="field.name"
+                      :value="field.name"
+                      :label="field.name"
+                  /></el-select>
+                </el-form-item>
+                <el-form-item :label="i18ns.t('relay.probeSessionAllowedOrigins')"
+                  ><el-select
+                    v-model="form.allowedOrigins"
+                    multiple
+                    filterable
+                    allow-create
+                    default-first-option
                 /></el-form-item>
-              </div>
-            </el-collapse-item>
-          </el-collapse>
+              </el-collapse-item>
+              <el-collapse-item :title="i18ns.t('relay.probeSessionRefresh')" name="refresh">
+                <el-switch
+                  v-model="form.refreshEnabled"
+                  :active-text="i18ns.t('relay.probeSessionRefreshEnabled')"
+                />
+                <template v-if="form.refreshEnabled">
+                  <div class="account-connection mt-3">
+                    <el-form-item :label="i18ns.t('relay.probeAccountMethod')"
+                      ><el-select v-model="form.refreshMethod"
+                        ><el-option value="POST" label="POST" /><el-option
+                          value="GET"
+                          label="GET" /></el-select
+                    ></el-form-item>
+                    <el-form-item :label="i18ns.t('relay.probeSessionRefreshUrl')"
+                      ><el-input
+                        v-model.trim="form.refreshUrl"
+                        :placeholder="
+                          editor.refreshUrlSaved.value
+                            ? i18ns.t('relay.probeAccountSavedValue')
+                            : 'https://example.com/refresh'
+                        "
+                    /></el-form-item>
+                  </div>
+                  <el-form-item :label="i18ns.t('relay.probeAccountHeaders')"
+                    ><ProbeKeyValueEditor
+                      v-model="form.refreshHeaders"
+                      :saved-keys="editor.savedRefreshKeys('headers')"
+                      :empty-text="i18ns.t('relay.probeAccountNoFields')"
+                      key-placeholder="Authorization"
+                      value-placeholder="Bearer {{account.accessToken}}"
+                  /></el-form-item>
+                  <el-form-item :label="i18ns.t('relay.probeAccountQuery')"
+                    ><ProbeKeyValueEditor
+                      v-model="form.refreshQuery"
+                      :saved-keys="editor.savedRefreshKeys('query')"
+                      :empty-text="i18ns.t('relay.probeAccountNoFields')"
+                      :key-placeholder="i18ns.t('relay.channelProbeCredentialName')"
+                      :value-placeholder="i18ns.t('relay.channelProbeCredentialValue')"
+                  /></el-form-item>
+                  <el-form-item :label="i18ns.t('relay.probeAccountBody')"
+                    ><ProbeKeyValueEditor
+                      v-model="form.refreshBody"
+                      value-mode="json"
+                      :saved-keys="editor.savedRefreshKeys('body')"
+                      :empty-text="i18ns.t('relay.probeAccountNoFields')"
+                      :key-placeholder="i18ns.t('relay.channelProbeCredentialName')"
+                      :value-placeholder="i18ns.t('relay.channelProbeCredentialValue')"
+                  /></el-form-item>
+                  <el-form-item :label="i18ns.t('relay.probeSessionRefreshTtl')"
+                    ><el-input-number v-model="form.refreshTtlSeconds" :min="60" :max="86400"
+                  /></el-form-item>
+                </template>
+              </el-collapse-item>
+              <el-collapse-item :title="i18ns.t('relay.probeAccountExpiryAdvanced')" name="expiry">
+                <div class="account-grid">
+                  <el-form-item :label="i18ns.t('relay.probeAccountExpiresPath')"
+                    ><el-input v-model.trim="form.expiresPath" placeholder="data.expires_in"
+                  /></el-form-item>
+                  <el-form-item :label="i18ns.t('relay.probeAccountExpiresMode')"
+                    ><el-select v-model="form.expiresMode" clearable
+                      ><el-option
+                        value="seconds"
+                        :label="i18ns.t('relay.probeAccountSeconds')" /><el-option
+                        value="iso"
+                        label="ISO 8601" /><el-option
+                        value="unixSeconds"
+                        :label="i18ns.t('relay.probeSessionUnixSeconds')" /><el-option
+                        value="unixMillis"
+                        :label="i18ns.t('relay.probeSessionUnixMillis')" /></el-select
+                  ></el-form-item>
+                  <el-form-item :label="i18ns.t('relay.probeAccountLoginInterval')"
+                    ><el-input-number v-model="form.minLoginIntervalSeconds" :min="1" :max="86400"
+                  /></el-form-item>
+                </div>
+              </el-collapse-item>
+            </el-collapse>
+          </template>
         </el-form>
       </div>
       <template #footer

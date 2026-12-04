@@ -111,6 +111,14 @@ Enter the referenced credentials when creating an account. Expiry mode `seconds`
 
 Batch configuration can use an existing profile as a shared template, with compatible per-target format, model, payload, group, and account selections. Targets save independently; inspect each result. Templates do not transfer source credentials or bindings. Format changes require a compatible payload. Queued/running work can block target changes. The legacy standalone profile-copy behavior below differs from batch target configuration.
 
+### Enter an Access Key directly
+
+If you already have an Access Key for the balance endpoint, select **Enter an Access Key** in the account pool. Enter the key and the HTTPS origins the balance workflow is allowed to contact (for example, `https://panel.example.com`, with an optional port but no path). Configure the balance request as your panel requires, such as `Authorization: Bearer {{accountToken}}`. The probe still sends balance requests, but does not send a login or refresh request.
+
+You can switch an existing shared account in place without changing any channel bindings. Check the workflows first: direct mode provides only `{{accountToken}}`, not login response fields such as `{{account.userId}}`. If targets are not yet bound, use the existing batch configuration to bind them. Every balance workflow step must use an allowed origin.
+
+To rotate the key, edit the shared account once. Bound targets use the new value on their next run. The key is not shown in the editor; leave the field blank to keep it. If the balance endpoint returns `401`, replace the key in the account pool rather than logging in again. This setting does not change the channel API key used for probe model requests or normal Relay traffic.
+
 ### Panel sessions and New API
 
 Choose the **New API 0.12+** preset and enter the panel origin to fill in login and refresh endpoints. Username and password sign in to the panel. Balance workflows commonly use `Authorization: Bearer {{accountToken}}`, plus `New-Api-User: {{account.userId}}` when required. Check the balance field and units against your actual panel.

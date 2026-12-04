@@ -9,6 +9,20 @@ const CONTROL_CHARS = new RegExp(
 const normalize = (value: string) => value.normalize("NFKC").replace(CONTROL_CHARS, "").replace(/\s+/g, " ").trim();
 
 describe("content safety rule data", () => {
+  it("requires complete text for active rules, AI review and policy lookup failures", async () => {
+    const service = Object.create(ContentSafetyService.prototype) as any;
+    service.getEffectivePolicy = vi.fn().mockResolvedValue({});
+    service.config = vi.fn().mockResolvedValue({ enabled: true, aiEnabled: false });
+    service.rules = vi.fn().mockResolvedValue([]);
+    expect(await service.requiresBody("request", { userId: "fixture" })).toBe(false);
+    service.rules.mockResolvedValue([{}]);
+    expect(await service.requiresBody("request", { userId: "fixture" })).toBe(true);
+    service.rules.mockResolvedValue([]);
+    service.config.mockResolvedValue({ enabled: true, aiEnabled: true });
+    expect(await service.requiresBody("response", { userId: "fixture" })).toBe(true);
+    service.getEffectivePolicy.mockRejectedValue(new Error("unavailable"));
+    expect(await service.requiresBody("response", { userId: "fixture" })).toBe(true);
+  });
   it("caps matched actions at the configured maximum", () => {
     const service = Object.create(ContentSafetyService.prototype) as ContentSafetyService;
     const capEvaluation = (service as any).capEvaluation.bind(service);

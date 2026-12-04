@@ -45,6 +45,7 @@ export class AIResourceConfigService {
       chat: structuredClone(env.chat ?? AI_RESOURCE_DEFAULTS.chat),
       aiRequestLog: structuredClone(env.aiRequestLog ?? AI_RESOURCE_DEFAULTS.aiRequestLog),
       relay: {
+        payloadStorage: structuredClone(AI_RESOURCE_DEFAULTS.relay.payloadStorage),
         resourceGuard: structuredClone(env.relay?.resourceGuard ?? AI_RESOURCE_DEFAULTS.relay.resourceGuard),
         channelProbe: {
           maxConcurrency:
@@ -118,10 +119,13 @@ export class AIResourceConfigService {
     });
     return this.refreshing;
   }
-  async start() {
-    await this.refresh().catch(() =>
-      logger.warn("AI resource initial refresh failed; retaining bootstrap configuration"),
-    );
+  async start({ requireSharedRead = false } = {}) {
+    try {
+      await this.refresh();
+    } catch (error) {
+      if (requireSharedRead) throw error;
+      logger.warn("AI resource initial refresh failed; retaining bootstrap configuration");
+    }
     if (this.timer) return;
     this.timer = setInterval(() => {
       void this.refresh().catch(() => logger.warn("AI resource refresh failed; retaining last valid configuration"));

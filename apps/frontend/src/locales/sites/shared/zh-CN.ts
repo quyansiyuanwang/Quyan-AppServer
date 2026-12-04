@@ -2439,6 +2439,16 @@ const zhCN = {
     probeAccountHelp:
       '号池仅在服务端登录并缓存会话。同一账号可供多个渠道和混池成员共用；登录受到账号冷却限制，令牌和凭据不会回显。',
     probeAccountAdd: '新增号池账号',
+    probeAccountSource: '凭据来源',
+    probeAccountLoginSource: '请求登录',
+    probeAccountStaticSource: '直接填写 Access Key',
+    probeStaticKeyHelp:
+      '仅供余额查询使用。余额工作流通过 {token} 引用此 Key；不会更改渠道 API Key。',
+    probeAccountSwitchStatic:
+      '将保留渠道绑定。若余额工作流引用了登录返回的其他字段，请先改为只依赖 {token}。',
+    probeAccountSwitchLogin:
+      '将保留渠道绑定；切换后不再使用已保存的 Access Key，请重新填写登录配置。',
+    probeStaticOriginsRequired: '至少输入一个 HTTPS 来源（域名和可选端口，不含路径）。',
     probeAccountSavedValue: '已保存，留空保留；输入新值可替换',
     probeAccountRetainHelp:
       '敏感值不会回显。已保存字段留空即可保留，填写新值替换；其他人修改配置后需重新打开编辑。',

@@ -47,6 +47,24 @@ describe("LogService", () => {
       };
     });
 
+    it.each([
+      ["POST", ""],
+      ["PUT", "/fixture"],
+    ])("logs %s account write metadata without the body", async (method, suffix) => {
+      mockReq.method = method;
+      mockReq.originalUrl = `/v1/relay-channel-probes/accounts${suffix}/`;
+      mockReq.body = {
+        credentialSource: "static",
+        staticAccessToken: "fixture-write-only",
+        arbitrary: "another-secret",
+      };
+      mockRes.statusCode = 400;
+      await logService.logRequest(mockReq as Request, mockRes as Response, { code: 400 });
+      await logService.flushNow();
+      expect(mockRepo.create).toHaveBeenCalledWith(expect.objectContaining({ bodyParams: null }));
+      expect(JSON.stringify(vi.mocked(mockRepo.create).mock.calls)).not.toContain("fixture-write-only");
+    });
+
     it.each([200, 400, 403, 500])(
       "redacts RAM policy and AI content at every response status %s while retaining hashes and identifiers",
       async (statusCode) => {

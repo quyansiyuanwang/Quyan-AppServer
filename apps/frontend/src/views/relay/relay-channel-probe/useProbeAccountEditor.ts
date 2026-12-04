@@ -4,6 +4,9 @@ import type {
   SaveRelayChannelProbeAccountRequest,
   RelayProbeAccountSessionFieldDto,
   RelayProbeAccountExpiryMode,
+  RelayProbeAccountCredentialSource,
+  SaveRelayProbeLoginAccountRequest,
+  SaveRelayProbeStaticAccountRequest,
 } from '@/client/types.gen'
 import { relayChannelProbeService } from '@/service/relayChannelProbeService'
 import { i18ns } from '@/locales'
@@ -19,6 +22,7 @@ import {
 
 const blank = () => ({
   name: '',
+  credentialSource: 'login' as RelayProbeAccountCredentialSource,
   method: 'POST' as 'GET' | 'POST',
   url: '',
   headers: makeKeyValueEntries({}),
@@ -55,6 +59,12 @@ export function useProbeAccountEditor(onSaved: () => Promise<void>) {
     savedCredentialNames = ref<string[]>([]),
     savedRequiredNames = ref<string[]>([])
   const credentials = reactive<Record<string, string>>({})
+  const staticAccessToken = ref('')
+  const savedSource = ref<RelayProbeAccountCredentialSource>()
+  const keepsStaticKey = computed(() => savedSource.value === 'static')
+  const switchingSource = computed(
+    () => savedSource.value !== undefined && form.credentialSource !== savedSource.value,
+  )
   let requestId = 0
 
   const credentialNames = computed(() => {
@@ -95,6 +105,7 @@ export function useProbeAccountEditor(onSaved: () => Promise<void>) {
   )
   function clearCredentials() {
     for (const key of Object.keys(credentials)) delete credentials[key]
+    staticAccessToken.value = ''
   }
   function reset() {
     newApiPreset.value = false
@@ -102,6 +113,7 @@ export function useProbeAccountEditor(onSaved: () => Promise<void>) {
     Object.assign(form, blank())
     clearCredentials()
     revision.value = undefined
+    savedSource.value = undefined
     retainedFields.value = []
     retainedRefreshFields.value = []
     savedCredentialNames.value = []
@@ -123,20 +135,27 @@ export function useProbeAccountEditor(onSaved: () => Promise<void>) {
     try {
       const result = await relayChannelProbeService.getAccountEditor(id)
       if (current !== requestId || !open.value) return
-      const account = result.account,
-        workflow = result.loginWorkflow
+      const account = result.account
+      const source = account.credentialSource ?? 'login'
+      revision.value = result.revision
+      savedSource.value = source
+      form.name = account.name
+      form.credentialSource = source
+      form.allowedOrigins = result.sessionAllowedOrigins ?? []
+      if (source === 'static') return
+      const workflow = result.loginWorkflow
+      if (!workflow) throw createUserFacingError(i18ns.t('operationFailed'))
       Object.assign(form, {
-        name: account.name,
         method: workflow.method,
         url: workflow.url,
         headers: makeKeyValueEntries(workflow.headers),
         query: makeKeyValueEntries(workflow.query),
         body: makeKeyValueEntries(workflow.body, true),
-        tokenPath: account.tokenPath,
+        tokenPath: account.tokenPath ?? form.tokenPath,
         expiresPath: account.expiresPath ?? '',
         expiresMode: account.expiresMode ?? '',
-        fallbackTtlSeconds: account.fallbackTtlSeconds,
-        minLoginIntervalSeconds: account.minLoginIntervalSeconds,
+        fallbackTtlSeconds: account.fallbackTtlSeconds ?? form.fallbackTtlSeconds,
+        minLoginIntervalSeconds: account.minLoginIntervalSeconds ?? form.minLoginIntervalSeconds,
         sessionFields: result.sessionFields ?? [],
         tokenField: result.tokenField ?? '',
         refreshEnabled: Boolean(result.refreshWorkflow),
@@ -146,9 +165,7 @@ export function useProbeAccountEditor(onSaved: () => Promise<void>) {
         refreshQuery: makeKeyValueEntries(result.refreshWorkflow?.query),
         refreshBody: makeKeyValueEntries(result.refreshWorkflow?.body, true),
         refreshTtlSeconds: result.refreshTtlSeconds ?? 86400,
-        allowedOrigins: result.sessionAllowedOrigins ?? [],
       })
-      revision.value = result.revision
       retainedFields.value = result.retainedFields
       retainedRefreshFields.value = result.retainedRefreshFields ?? []
       savedCredentialNames.value = result.credentialNames
@@ -209,68 +226,104 @@ export function useProbeAccountEditor(onSaved: () => Promise<void>) {
       /* Invalid input is handled by the save validation. */
     }
   })
+  function buildStaticRequest(): SaveRelayProbeStaticAccountRequest {
+    const key = staticAccessToken.value.trim()
+    if (!key && !keepsStaticKey.value)
+      throw createUserFacingError(i18ns.t('relay.channelProbeCredentialIncomplete'))
+    if (!form.allowedOrigins.length)
+      throw createUserFacingError(i18ns.t('relay.probeStaticOriginsRequired'))
+    const allowedOrigins = form.allowedOrigins.map((value) => {
+      let url: URL
+      try {
+        url = new URL(value.trim())
+      } catch {
+        throw createUserFacingError(i18ns.t('relay.probeStaticOriginsRequired'))
+      }
+      if (
+        url.protocol !== 'https:' ||
+        url.username ||
+        url.password ||
+        url.search ||
+        url.hash ||
+        url.pathname !== '/'
+      )
+        throw createUserFacingError(i18ns.t('relay.probeStaticOriginsRequired'))
+      return url.origin
+    })
+    return {
+      credentialSource: 'static',
+      name: form.name,
+      sessionAllowedOrigins: [...new Set(allowedOrigins)],
+      expectedRevision: revision.value,
+      ...(key ? { staticAccessToken: key } : {}),
+    }
+  }
+  function buildLoginRequest(): SaveRelayProbeLoginAccountRequest {
+    if (newApiPreset.value) {
+      const base = new URL(panelOrigin.value)
+      if (
+        !['https:', 'http:'].includes(base.protocol) ||
+        base.username ||
+        base.password ||
+        base.search ||
+        base.hash ||
+        base.pathname !== '/'
+      )
+        throw createUserFacingError(i18ns.t('relay.probePanelOriginInvalid'))
+    }
+    const loginWorkflow: RelayChannelProbeLoginDto = {
+      method: form.method,
+      url: form.url,
+      headers: textFields(form.headers, i18ns.t('relay.probeAccountHeaders')),
+      query: textFields(form.query, i18ns.t('relay.probeAccountQuery')),
+      body: bodyFields(form.body),
+    }
+    const updates: Record<string, string> = {}
+    const refreshWorkflow: RelayChannelProbeLoginDto | null = form.refreshEnabled
+      ? {
+          method: form.refreshMethod,
+          url: form.refreshUrl,
+          headers: textFields(form.refreshHeaders, i18ns.t('relay.probeAccountHeaders')),
+          query: textFields(form.refreshQuery, i18ns.t('relay.probeAccountQuery')),
+          body: bodyFields(form.refreshBody),
+        }
+      : null
+    for (const name of credentialNames.value) {
+      if (credentials[name]?.trim()) updates[name] = credentials[name]!
+      else if (!savedCredentialNames.value.includes(name))
+        throw createUserFacingError(i18ns.t('relay.channelProbeCredentialIncomplete'))
+    }
+    return {
+      name: form.name,
+      loginWorkflow,
+      tokenPath: form.tokenPath,
+      expiresPath: form.expiresPath || undefined,
+      expiresMode: form.expiresMode || undefined,
+      fallbackTtlSeconds: form.fallbackTtlSeconds,
+      minLoginIntervalSeconds: form.minLoginIntervalSeconds,
+      sessionFields: form.sessionFields,
+      tokenField: form.tokenField || null,
+      refreshWorkflow,
+      retainedRefreshFields: refreshWorkflow
+        ? remainingRetainedFields(refreshWorkflow, retainedRefreshFields.value)
+        : undefined,
+      refreshTtlSeconds: form.refreshTtlSeconds,
+      sessionAllowedOrigins: form.allowedOrigins,
+      ...(savedSource.value === 'login'
+        ? {
+            expectedRevision: revision.value,
+            retainedFields: remainingRetainedFields(loginWorkflow, retainedFields.value),
+            credentialUpdates: updates,
+          }
+        : { credentials: updates, expectedRevision: revision.value }),
+    }
+  }
   async function save() {
     if (saving.value || loading.value || (editingId.value && !revision.value)) return
     saving.value = true
     try {
-      if (newApiPreset.value) {
-        const base = new URL(panelOrigin.value)
-        if (
-          !['https:', 'http:'].includes(base.protocol) ||
-          base.username ||
-          base.password ||
-          base.search ||
-          base.hash ||
-          base.pathname !== '/'
-        )
-          throw createUserFacingError(i18ns.t('relay.probePanelOriginInvalid'))
-      }
-      const loginWorkflow: RelayChannelProbeLoginDto = {
-        method: form.method,
-        url: form.url,
-        headers: textFields(form.headers, i18ns.t('relay.probeAccountHeaders')),
-        query: textFields(form.query, i18ns.t('relay.probeAccountQuery')),
-        body: bodyFields(form.body),
-      }
-      const updates: Record<string, string> = {}
-      const refreshWorkflow: RelayChannelProbeLoginDto | null = form.refreshEnabled
-        ? {
-            method: form.refreshMethod,
-            url: form.refreshUrl,
-            headers: textFields(form.refreshHeaders, i18ns.t('relay.probeAccountHeaders')),
-            query: textFields(form.refreshQuery, i18ns.t('relay.probeAccountQuery')),
-            body: bodyFields(form.refreshBody),
-          }
-        : null
-      for (const name of credentialNames.value) {
-        if (credentials[name]?.trim()) updates[name] = credentials[name]!
-        else if (!savedCredentialNames.value.includes(name))
-          throw createUserFacingError(i18ns.t('relay.channelProbeCredentialIncomplete'))
-      }
-      const body: SaveRelayChannelProbeAccountRequest = {
-        name: form.name,
-        loginWorkflow,
-        tokenPath: form.tokenPath,
-        expiresPath: form.expiresPath || undefined,
-        expiresMode: form.expiresMode || undefined,
-        fallbackTtlSeconds: form.fallbackTtlSeconds,
-        minLoginIntervalSeconds: form.minLoginIntervalSeconds,
-        sessionFields: form.sessionFields,
-        tokenField: form.tokenField || null,
-        refreshWorkflow,
-        retainedRefreshFields: refreshWorkflow
-          ? remainingRetainedFields(refreshWorkflow, retainedRefreshFields.value)
-          : undefined,
-        refreshTtlSeconds: form.refreshTtlSeconds,
-        sessionAllowedOrigins: form.allowedOrigins,
-        ...(editingId.value
-          ? {
-              expectedRevision: revision.value,
-              retainedFields: remainingRetainedFields(loginWorkflow, retainedFields.value),
-              credentialUpdates: updates,
-            }
-          : { credentials: updates }),
-      }
+      const body: SaveRelayChannelProbeAccountRequest =
+        form.credentialSource === 'static' ? buildStaticRequest() : buildLoginRequest()
       if (editingId.value) await relayChannelProbeService.updateAccount(editingId.value, body)
       else await relayChannelProbeService.createAccount(body)
       open.value = false
@@ -297,6 +350,9 @@ export function useProbeAccountEditor(onSaved: () => Promise<void>) {
     saving,
     editingId,
     credentials,
+    staticAccessToken,
+    keepsStaticKey,
+    switchingSource,
     credentialNames,
     savedCredentialNames,
     isSaved,

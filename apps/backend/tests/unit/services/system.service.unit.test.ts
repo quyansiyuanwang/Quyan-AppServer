@@ -248,12 +248,17 @@ describe("SystemService", () => {
     await fs.ensureDir(logsDir);
 
     const fileName = "error-2026-05-01.log.gz";
+    const shared = "error-2026-05-01--relay-2--0123456789abcdef0123456789abcdef.1.log.gz";
+    await fs.writeFile(path.join(logsDir, shared), gzipSync("relay shard\n"));
     const filePath = path.join(logsDir, fileName);
     await fs.writeFile(filePath, gzipSync(Buffer.from(["err-1", "err-2", "err-3"].join("\n"), "utf8")));
 
     const service = new (SystemService as any)({ query: vi.fn(), findById: vi.fn() }, {}, {}, {}) as SystemService;
     (service as any).logsDir = logsDir;
 
+    const { files } = await service.getServerLogFiles("error");
+    expect(files.map(({ name }) => name).sort()).toEqual([fileName, shared].sort());
+    expect(await service.getServerLogContent(shared, 1)).toMatchObject({ content: "relay shard" });
     const result = await service.getServerLogContent(fileName, 2);
 
     expect(result).not.toBeNull();

@@ -1,4 +1,10 @@
 # Replace the ai.qysyw.cn BaoTa site configuration with this server block.
+# Include in the http context; never log the raw request line or its arguments.
+log_format appserver_ai_redacted escape=json
+  '{"ts":"$time_iso8601","ip":"$remote_addr","method":"$request_method",'
+  '"path":"$uri","status":$status,"upstream":"$upstream_status",'
+  '"duration":$request_time,"requestId":"$upstream_http_x_request_id"}';
+
 server {
   listen 80;
   listen 443 ssl;
@@ -52,6 +58,7 @@ server {
   add_header X-Content-Type-Options "nosniff" always;
   add_header X-XSS-Protection "1; mode=block" always;
 
-  access_log /www/wwwlogs/ai.qysyw.cn.log;
-  error_log /www/wwwlogs/ai.qysyw.cn.error.log;
+  access_log /www/wwwlogs/ai.qysyw.cn.log appserver_ai_redacted;
+  # Request errors can include the unredacted request line.
+  error_log /dev/null crit;
 }

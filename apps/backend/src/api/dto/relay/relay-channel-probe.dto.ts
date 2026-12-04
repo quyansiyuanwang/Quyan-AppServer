@@ -360,7 +360,10 @@ export interface RelayProbeAccountSessionFieldDto {
   selector: string;
   required: boolean;
 }
-export interface SaveRelayChannelProbeAccountRequest {
+export type RelayProbeAccountCredentialSource = "login" | "static";
+
+export interface SaveRelayProbeLoginAccountRequest {
+  credentialSource?: "login";
   name: string;
   loginWorkflow: RelayChannelProbeLoginDto;
   tokenPath: string;
@@ -384,10 +387,22 @@ export interface SaveRelayChannelProbeAccountRequest {
   /** Additional explicit HTTPS origins permitted to receive panel session values. */
   sessionAllowedOrigins?: string[];
 }
+export interface SaveRelayProbeStaticAccountRequest {
+  credentialSource: "static";
+  name: string;
+  /** Write-only. Omit when updating a static account to keep its existing key. */
+  staticAccessToken?: string;
+  sessionAllowedOrigins: string[];
+  expectedRevision?: string;
+}
+export type SaveRelayChannelProbeAccountRequest =
+  | SaveRelayProbeLoginAccountRequest
+  | SaveRelayProbeStaticAccountRequest;
+
 export interface RelayChannelProbeAccountEditorDto {
   account: RelayChannelProbeAccountDto;
   revision: string;
-  loginWorkflow: RelayChannelProbeLoginDto;
+  loginWorkflow?: RelayChannelProbeLoginDto;
   retainedFields: string[][];
   credentialNames: string[];
   requiredCredentialNames: string[];
@@ -407,11 +422,12 @@ export interface RelayChannelProbeAccountPageDto {
 export interface RelayChannelProbeAccountDto {
   id: string;
   name: string;
-  tokenPath: string;
+  credentialSource?: RelayProbeAccountCredentialSource;
+  tokenPath?: string;
   expiresPath?: string;
   expiresMode?: RelayProbeAccountExpiryMode;
-  fallbackTtlSeconds: number;
-  minLoginIntervalSeconds: number;
+  fallbackTtlSeconds?: number;
+  minLoginIntervalSeconds?: number;
   lastLoginAttemptAt?: Date;
   nextLoginAt?: Date;
   cached: boolean;

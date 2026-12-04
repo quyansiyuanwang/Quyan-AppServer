@@ -22,6 +22,28 @@ const validProfile = {
 };
 
 describe("relay channel probe schemas", () => {
+  it("accepts only static key fields and explicit canonical HTTPS origins", () => {
+    const body = {
+      credentialSource: "static",
+      name: "Pool",
+      staticAccessToken: "fixture-static-key",
+      sessionAllowedOrigins: ["https://panel.example.test:8443"],
+    };
+    const parse = (input: Record<string, unknown>) => saveRelayChannelProbeAccountBodySchema.safeParse(input).success;
+    expect(parse(body)).toBe(true);
+    expect(parse({ ...body, staticAccessToken: undefined, expectedRevision: "a".repeat(64) })).toBe(true);
+    expect(parse({ ...body, loginWorkflow: { method: "GET", url: "https://panel.example.test" } })).toBe(false);
+    expect(parse({ ...body, staticAccessToken: "fixture-key\r\nheader" })).toBe(false);
+    for (const origin of [
+      "http://panel.example.test",
+      "https://panel.example.test/path",
+      "https://user@panel.example.test",
+      "*",
+    ])
+      expect(parse({ ...body, sessionAllowedOrigins: [origin] })).toBe(false);
+    expect(parse({ ...body, sessionAllowedOrigins: [] })).toBe(false);
+  });
+
   it("accepts the persisted OpenAI chat completions probe format", () => {
     const result = upsertRelayChannelProbeProfileBodySchema.safeParse({
       ...validProfile,

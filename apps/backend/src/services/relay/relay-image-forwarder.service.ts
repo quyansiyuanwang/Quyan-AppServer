@@ -1,9 +1,17 @@
+import { relayPayloadRequestSignal } from "@/util/relay/relay-request-payload";
 import { assertRelayRequestBodyCapacity, relayDeclaredBodyTooLarge } from "@/util/relay/relay-capacity.util";
 import { getAIHttpAgents } from "@/services/infrastructure/ai-http-agent-pool";
 import { getAIResourceConfig } from "@/services/infrastructure/ai-resource-config.service";
 import { aiResourceContext } from "@/services/infrastructure/ai-resource.service";
 import { consumeCompositeAttempt, getCompositeContext } from "./relay-composite-executor.service";
 import axios from "axios";
+import type { RelayPayload } from "@/services/infrastructure/relay-payload-store";
+import {
+  captureRelayPayload,
+  relayPayloadStorageEnabled,
+  releaseRelayPayload,
+} from "@/services/infrastructure/relay-payload.service";
+import { projectRelayJson } from "@/util/relay/relay-payload-json";
 import { buildRelayUpstreamQuery } from "./utils/relay-upstream-query.util";
 import { Readable } from "stream";
 import { pipeline } from "stream/promises";
@@ -76,6 +84,8 @@ export class RelayImageForwarderService {
       params.originalRequestedModel,
       params.requestAgents || getAIHttpAgents(),
       host,
+      params.bodyPayload,
+      params.bodyBuffer,
     );
   }
 
@@ -107,8 +117,10 @@ export class RelayImageForwarderService {
     originalRequestedModel: string | undefined,
     requestAgents: RelayUpstreamAgents,
     host: RelayImageForwarderHost,
+    bodyPayload?: RelayPayload,
+    bodyBuffer?: Buffer,
   ): Promise<ImageForwardResult> {
-    const bodyData = host.buildForwardBodyBuffer(convertedBody);
+    const bodyData = bodyPayload ?? bodyBuffer ?? host.buildForwardBodyBuffer(convertedBody);
     assertRelayRequestBodyCapacity(bodyData, headers["content-type"] ?? headers["Content-Type"]);
     const cleanHeaders = { ...headers };
     delete cleanHeaders.host;
@@ -128,11 +140,15 @@ export class RelayImageForwarderService {
 
     consumeCompositeAttempt(req);
     const response = await axios({
-      signal: getCompositeContext(req)?.signal ?? aiResourceContext.getStore()?.signal,
+      signal: relayPayloadRequestSignal(req, getCompositeContext(req)?.signal ?? aiResourceContext.getStore()?.signal),
       method: req.method,
       url: upstreamUrl,
       headers: cleanHeaders,
-      data: bodyData,
+      data: bodyPayload
+        ? bodyPayload.open(
+            relayPayloadRequestSignal(req, getCompositeContext(req)?.signal ?? aiResourceContext.getStore()?.signal),
+          )
+        : bodyData,
       params: buildRelayUpstreamQuery(req.query),
       timeout: timeoutMs,
       maxBodyLength: bodyData.length,
@@ -264,22 +280,41 @@ export class RelayImageForwarderService {
 
     req.once("aborted", clientCloseHandler);
     res.once("close", clientCloseHandler);
+    let diskBody: RelayPayload | undefined;
     try {
-      // Keep the bounded response intact while extracting only its small usage metadata.
-      const body = await host.readStreamBodyLimited(responseStream, responseLimit, () => {
-        if (firstByteTime === null) firstByteTime = Date.now();
-      });
-      responseBytes = body.bytesRead;
-      if (body.truncated)
-        throw new PayloadTooLargeError("Upstream image response body too large", undefined, {
-          messageKey: "relay.imageUpstreamTooLarge",
+      if (relayPayloadStorageEnabled()) {
+        diskBody = await captureRelayPayload(
+          responseStream,
+          responseLimit,
+          relayPayloadRequestSignal(req, getCompositeContext(req)?.signal ?? aiResourceContext.getStore()?.signal),
+          () => {
+            if (firstByteTime === null) firstByteTime = Date.now();
+          },
+        );
+        responseBytes = diskBody.size;
+        if (isRelayJsonContentType(getUpstreamHeaderValue(upstreamHeaders, "content-type")))
+          responseUsage = (await projectRelayJson(diskBody, ["usage", "usageMetadata"])).fields;
+        if (clientDisconnected) return { handled: true, success: false, retryable: false, clientDisconnected: true };
+        res.writeHead(statusCode, host.withRequestIdHeader(req, host.sanitizeResponseHeaders(upstreamHeaders)));
+        await pipeline(diskBody.open(), res);
+      } else {
+        // Keep the bounded response intact while extracting only its small usage metadata.
+        const body = await host.readStreamBodyLimited(responseStream, responseLimit, () => {
+          if (firstByteTime === null) firstByteTime = Date.now();
         });
-      if (clientDisconnected) return { handled: true, success: false, retryable: false, clientDisconnected: true };
-      if (isRelayJsonContentType(getUpstreamHeaderValue(upstreamHeaders, "content-type")))
-        responseUsage = extractRelayResponseUsage(body.buffer);
-      res.writeHead(statusCode, host.withRequestIdHeader(req, host.sanitizeResponseHeaders(upstreamHeaders)));
-      await pipeline(Readable.from([body.buffer]), res);
+        responseBytes = body.bytesRead;
+        if (body.truncated)
+          throw new PayloadTooLargeError("Upstream image response body too large", undefined, {
+            messageKey: "relay.imageUpstreamTooLarge",
+          });
+        if (clientDisconnected) return { handled: true, success: false, retryable: false, clientDisconnected: true };
+        if (isRelayJsonContentType(getUpstreamHeaderValue(upstreamHeaders, "content-type")))
+          responseUsage = extractRelayResponseUsage(body.buffer);
+        res.writeHead(statusCode, host.withRequestIdHeader(req, host.sanitizeResponseHeaders(upstreamHeaders)));
+        await pipeline(Readable.from([body.buffer]), res);
+      }
     } finally {
+      await releaseRelayPayload(diskBody);
       req.off("aborted", clientCloseHandler);
       res.off("close", clientCloseHandler);
     }

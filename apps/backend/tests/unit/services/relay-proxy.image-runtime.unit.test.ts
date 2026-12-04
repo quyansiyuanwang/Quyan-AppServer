@@ -5,6 +5,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { RelayProxyService } from "../../../src/services/relay/relay-proxy.service";
 import { RELAY_CHANNEL_STATUS } from "../../../src/constant/relay-channel";
 import { PayloadTooLargeError } from "../../../src/util/errors";
+import { env } from "@/config/env";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import {
+  captureRelayPayload,
+  releaseRelayPayload,
+  closeRelayPayloadStore,
+  getRelayPayloadStore,
+} from "@/services/infrastructure/relay-payload.service";
+import { projectRelayJson } from "@/util/relay/relay-payload-json";
+import { setRelayStoredRequest } from "@/util/relay/relay-request-payload";
 
 vi.mock("axios", async (importOriginal) => {
   const actual = await importOriginal<typeof import("axios")>();
@@ -231,6 +243,59 @@ const multimodalUsage = {
 };
 
 describe("RelayProxyService image runtime", () => {
+  it("spools large multimodal requests and image responses while preserving cached usage", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "relay-image-spool-"));
+    const original = { ...env.relayPayloadStorage };
+    Object.assign(env.relayPayloadStorage, { mode: "hybrid", directory });
+    const { service, usageChargeService } = createService();
+    Object.assign((service as any).contentSafetyService, { requiresBody: vi.fn().mockResolvedValue(false) });
+    const token = createRelayToken();
+    token.channel.inputTokensIncludeCacheRead = true;
+    const body = Buffer.from(
+      JSON.stringify({
+        model: "gpt-image-1",
+        messages: [
+          {
+            role: "user",
+            content: [{ type: "image_url", image_url: { url: "data:image/png;base64," + "x".repeat(400000) } }],
+          },
+        ],
+      }),
+    );
+    const payload = await captureRelayPayload(Readable.from([body]), body.length);
+    try {
+      const req = createMultipartImageRequest(Buffer.alloc(0));
+      req.path = "/relay/proxy/v1/chat/completions";
+      req.originalUrl = req.path;
+      req.headers = { "content-type": "application/json" };
+      const projection = await projectRelayJson(payload, ["model", "stream", "stream_options"]);
+      setRelayStoredRequest(req, payload, projection);
+      req.body = projection.fields;
+      const upstream = Buffer.from(
+        JSON.stringify({ data: [{ b64_json: "r".repeat(400000) }], usage: multimodalUsage }),
+      );
+      let sent: Buffer | undefined;
+      axiosMock.mockImplementation(async (options: any) => {
+        const chunks: Buffer[] = [];
+        for await (const chunk of options.data) chunks.push(Buffer.from(chunk));
+        sent = Buffer.concat(chunks);
+        return { status: 200, headers: { "content-type": "application/json" }, data: Readable.from([upstream]) } as any;
+      });
+      const { res, chunks } = createResponseCapture();
+      await service.forwardRequest(token, req, res);
+      expect(sent).toEqual(body);
+      expect(Buffer.concat(chunks)).toEqual(upstream);
+      expect(usageChargeService.chargeUsage).toHaveBeenCalledWith(
+        expect.objectContaining({ requestTokens: 2649, responseTokens: 2053, cacheReadTokens: 38016 }),
+      );
+    } finally {
+      await releaseRelayPayload(payload);
+      expect(getRelayPayloadStore().snapshot()).toMatchObject({ files: 0, diskBytes: 0, memoryBytes: 0 });
+      await closeRelayPayloadStore();
+      Object.assign(env.relayPayloadStorage, original);
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     axiosMock.mockReset();

@@ -232,6 +232,10 @@ pnpm --filter @quyan/backend pm2:rebuild
 - `headersTimeout`: 66 秒
 - `requestTimeout`: 10 分钟
 
+## 增加独立 AI Relay 节点
+
+需要让用户手动切换 AI Base URL、同时复用现有令牌和额度时，使用[独立 Relay 节点部署手册](./17-relay-node-deployment.md)。旧 API 和默认 AI 域名不变，不做自动分流。
+
 ## 环境变量
 
 ### 域名、Cookie 与 CORS 上线清单
