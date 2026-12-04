@@ -207,6 +207,7 @@ const zhCN = {
     invalidRedirectUri: "redirect_uri 无效",
     pkceChallengeRequired: "PKCE 需要提供 code_challenge",
     pkceMethodRequiresChallenge: "指定 code_challenge_method 时必须提供 code_challenge",
+    pkceS256Required: "此客户端要求使用 S256 PKCE",
     invalidScope: "scope 无效",
     clientIdExists: "OAuth 客户端 ID 已存在",
     publicClientNoSecret: "{{client}} 客户端不使用客户端密钥",

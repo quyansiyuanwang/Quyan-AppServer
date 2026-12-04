@@ -262,6 +262,7 @@ it("preserves nested social credentials without widening a save and leaves inter
   );
   expect(social.github.clientSecret).toBe(SERVER_CONFIG_SECRET_PLACEHOLDER);
   expect(social.wechatOpen.appSecret).toBe(SERVER_CONFIG_SECRET_PLACEHOLDER);
+  expect(social.androidAppLinkOrigin).toBe("");
   expect(setSocialAuthConfigBodySchema.safeParse(social).success).toBe(true);
   await service.setManagedConfiguration(
     {

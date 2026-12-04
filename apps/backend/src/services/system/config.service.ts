@@ -188,6 +188,7 @@ export interface SocialAuthWechatConfig {
 
 export interface SocialAuthConfig {
   frontendBaseUrl: string;
+  androidAppLinkOrigin: string;
   qrLoginEnabled: boolean;
   stateTtlSeconds: number;
   qrLoginTtlSeconds: number;
@@ -580,6 +581,8 @@ export class ConfigService {
 
     return {
       frontendBaseUrl: configs[CONFIG_KEYS.SOCIAL_AUTH.FRONTEND_BASE_URL] ?? envConfig.frontendBaseUrl,
+      androidAppLinkOrigin:
+        configs[CONFIG_KEYS.SOCIAL_AUTH.ANDROID_APP_LINK_ORIGIN] || envConfig.androidAppLinkOrigin,
       qrLoginEnabled: sanitizeBoolean(
         configs[CONFIG_KEYS.SOCIAL_AUTH.QR_LOGIN_ENABLED],
         DEFAULT_SOCIAL_AUTH_QR_LOGIN_ENABLED,

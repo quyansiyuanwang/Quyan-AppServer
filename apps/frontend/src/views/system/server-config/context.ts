@@ -99,6 +99,7 @@ export interface ServerConfigContext {
   saveSite: () => Promise<void>
   savingSocialAuth: Ref<boolean>
   socAuthFrontendBaseUrl: Ref<string>
+  socAuthAndroidAppLinkOrigin: Ref<string>
   socAuthQrLoginEnabled: Ref<boolean>
   socAuthStateTtlSeconds: Ref<number>
   socAuthQrLoginTtlSeconds: Ref<number>
