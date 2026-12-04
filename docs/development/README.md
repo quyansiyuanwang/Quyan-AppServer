@@ -24,7 +24,9 @@
 | [14-domain-deployment.md](./14-domain-deployment.md)       | 多域名、反代、Cookie 与 CORS 运维部署                         |
 | [15-cli.md](./15-cli.md)                                   | Quyan CLI 架构、凭证边界与验证                                |
 | [16-local-development.md](./16-local-development.md)       | 本地启动模式、免特权 localhost、setup/doctor 与故障排查       |
-| [17-relay-node-deployment.md](./17-relay-node-deployment.md) | 独立 Relay 节点：WireGuard、共享 MySQL/Redis/NFS、验收与回滚 |
+| [17-client.md](./17-client.md)                             | Tauri 图形客户端：Android 登录、凭证、请求、构建与发布边界    |
+| [18-relay-node-deployment.md](./18-relay-node-deployment.md) | 独立 Relay 节点：WireGuard、共享 MySQL/Redis/NFS、验收与回滚 |
+| [19-relay-payload-storage.md](./19-relay-payload-storage.md) | Relay 请求负载落盘：配置、生命周期、诊断与容量边界           |
 
 ## 专题审计
 
@@ -50,6 +52,7 @@
 - **如何配置多域名与认证 Cookie** → [14-domain-deployment.md](./14-domain-deployment.md)
 - **如何开发和验证 CLI** → [15-cli.md](./15-cli.md)
 - **如何本地启动与排查** → [16-local-development.md](./16-local-development.md)
+- **如何开发 Android / Tauri 客户端** → [17-client.md](./17-client.md)
 - **如何接入 IAM 与迁移旧策略** → [认证与授权](./07-authentication.md#iam-策略授权)
 - **开源前如何检查安全配置** → [SECURITY.md](../../SECURITY.md)
 
