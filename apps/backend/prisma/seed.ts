@@ -514,7 +514,39 @@ async function main() {
   });
 
   console.log("  - quyan-cli (Quyan CLI - 公共客户端, PKCE 必需)");
-  console.log("✓ CLI OAuth 客户端创建完成\n");
+
+  await prisma.oAuthClient.upsert({
+    where: { clientId: SYSTEM_OAUTH_CLIENTS.ANDROID.clientId },
+    update: {
+      clientType: "public",
+      grantTypes: [...SYSTEM_OAUTH_CLIENTS.ANDROID.grantTypes],
+      scopes: [...SYSTEM_OAUTH_CLIENTS.ANDROID.scopes],
+      reviewStatus: "approved",
+      isSystemClient: true,
+    },
+    create: {
+      clientId: SYSTEM_OAUTH_CLIENTS.ANDROID.clientId,
+      name: SYSTEM_OAUTH_CLIENTS.ANDROID.name,
+      description: SYSTEM_OAUTH_CLIENTS.ANDROID.description,
+      clientType: "public",
+      clientSecretHash: null,
+      grantTypes: [...SYSTEM_OAUTH_CLIENTS.ANDROID.grantTypes],
+      redirectUris: [],
+      scopes: [...SYSTEM_OAUTH_CLIENTS.ANDROID.scopes],
+      isPkceRequired: true,
+      accessTokenLifetime: 3600,
+      refreshTokenLifetime: 604800,
+      reviewStatus: "approved",
+      isSystemClient: true,
+      userId: adminUser.id,
+      homepageUrl: null,
+      logoUrl: null,
+      policyUrl: null,
+      tosUrl: null,
+    },
+  });
+  console.log("  - quyan-android (Quyan Android - 公共客户端, S256 PKCE 必需)");
+  console.log("✓ Official OAuth clients created\n");
 
   console.log("===========================================");
   console.log("数据库初始化完成！");
