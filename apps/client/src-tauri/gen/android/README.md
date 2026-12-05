@@ -11,5 +11,7 @@ Keep generated files out of Git except the stable host integration below:
 Files such as `generated/`, `jniLibs/`, `tauri.settings.gradle`, `tauri.properties`, build outputs,
 and local SDK/signing configuration are recreated by Tauri and must remain ignored. Run
 `pnpm --filter @quyan/client tauri android build --debug --target aarch64` after changing the Rust
-mobile dependencies or the manifest. Release builds require the project signing configuration and a
-deployed `/.well-known/assetlinks.json` matching the release signing certificate.
+mobile dependencies or the manifest. Release builds read signing values from `android/key.properties` (ignored) or the
+`ANDROID_KEYSTORE_FILE`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and
+`ANDROID_KEY_PASSWORD` environment variables. They also require a deployed
+`/.well-known/assetlinks.json` matching the release signing certificate.
