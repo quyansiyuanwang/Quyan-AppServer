@@ -26,6 +26,7 @@ const emoji = {
     termsOfService: '🤝📜',
     deny: '🚫',
     approve: '✅',
+    androidReturnHint: '✅ ↩️ 🤖 🔁 🔐',
     invalidRequest: '❌ ⚠️ ⚠️',
     loadFailed: '📥💥',
     submitFailed: '📤💥',

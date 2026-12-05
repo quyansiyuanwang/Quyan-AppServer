@@ -1,6 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { getLogger, LogCategory } from "@/util/logger";
-import { SYSTEM_OAUTH_CLIENTS } from "@/constant/system-oauth-clients";
+import { SYSTEM_OAUTH_CLIENTS, androidAppLinkRedirectUri } from "@/constant/system-oauth-clients";
+import { ConfigService } from "@/services/system/config.service";
 
 const logger = getLogger("OAuthClientBootstrap", LogCategory.APPLICATION);
 
@@ -25,16 +26,28 @@ export class OAuthClientBootstrapService {
    * 不创建，仅验证和记录警告
    */
   async verifySystemClients(): Promise<void> {
-    const systemClientIds = Object.values(SYSTEM_OAUTH_CLIENTS).map((client) => client.clientId);
-
-    for (const clientId of systemClientIds) {
+    const socialConfig = await ConfigService.getInstance().getSocialAuthConfig();
+    for (const [entry, clientId] of Object.entries(SYSTEM_OAUTH_CLIENTS).map(
+      ([key, value]) => [key, value.clientId] as const,
+    )) {
       const client = await this.prisma.oAuthClient.findUnique({
         where: { clientId },
       });
 
       if (!client) {
         logger.error(`系统 OAuth 客户端缺失: ${clientId}. 请运行 'pnpm run db:seed:system-clients' 修复。`);
-      } else if (!client.isSystemClient) {
+        continue;
+      }
+      if (entry === "ANDROID" && socialConfig.androidAppLinkOrigin) {
+        const redirectUri = androidAppLinkRedirectUri(socialConfig.androidAppLinkOrigin);
+        await this.prisma.oAuthClient.update({
+          where: { clientId },
+          data: { redirectUris: [redirectUri] },
+        });
+      } else if (entry === "ANDROID") {
+        logger.warn(`Android App Link is not configured for ${clientId}; device-code login remains available`);
+      }
+      if (!client.isSystemClient) {
         logger.warn(`OAuth 客户端 ${clientId} 未标记为系统客户端`);
       } else if (client.reviewStatus !== "approved") {
         logger.warn(`系统客户端 ${clientId} 状态为 ${client.reviewStatus}，应为 'approved'`);

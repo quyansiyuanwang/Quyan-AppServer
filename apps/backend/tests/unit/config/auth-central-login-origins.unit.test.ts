@@ -58,6 +58,7 @@ describe("central-login default origins", () => {
       AUTH_CENTER_JWT_PUBLIC_KEY: "test-public-key",
       PASSWORD_ENCRYPTION_PRIVATE_KEY: passwordEncryptionPrivateKey,
       PASSWORD_ENCRYPTION_PUBLIC_KEY: passwordEncryptionPublicKey,
+      ANDROID_APP_LINK_ORIGIN: "https://auth.md.qysyw.cn",
     } as EnvSnapshot;
     const runtime = buildRuntimeConfig(source);
     const auth = buildAuthConfig(source, runtime);
@@ -69,6 +70,7 @@ describe("central-login default origins", () => {
       origins: ["https://auth.md.qysyw.cn"],
     });
     expect(auth.social.frontendBaseUrl).toBe("https://auth.md.qysyw.cn");
+    expect(auth.social.androidAppLinkOrigin).toBe("https://auth.md.qysyw.cn");
     expect(auth.authCenter.issuer).toBe("https://api.md.qysyw.cn/auth-center");
   });
 

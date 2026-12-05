@@ -51024,6 +51024,9 @@
 					"frontendBaseUrl": {
 						"type": "string"
 					},
+					"androidAppLinkOrigin": {
+						"type": "string"
+					},
 					"qrLoginEnabled": {
 						"type": "boolean"
 					},
@@ -51051,6 +51054,7 @@
 				},
 				"required": [
 					"frontendBaseUrl",
+					"androidAppLinkOrigin",
 					"qrLoginEnabled",
 					"stateTtlSeconds",
 					"qrLoginTtlSeconds",
@@ -51327,6 +51331,9 @@
 					"frontendBaseUrl": {
 						"type": "string"
 					},
+					"androidAppLinkOrigin": {
+						"type": "string"
+					},
 					"qrLoginEnabled": {
 						"type": "boolean"
 					},
@@ -51354,6 +51361,7 @@
 				},
 				"required": [
 					"frontendBaseUrl",
+					"androidAppLinkOrigin",
 					"qrLoginEnabled",
 					"stateTtlSeconds",
 					"qrLoginTtlSeconds",
