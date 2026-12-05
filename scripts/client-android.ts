@@ -17,16 +17,9 @@ const targetIndex = process.argv.indexOf('--target')
 const target = targetIndex >= 0 ? process.argv[targetIndex + 1] : 'aarch64'
 if (!target) throw new Error('--target requires a Rust target name')
 
-const args = [
-  '--filter',
-  '@quyan/client',
-  'tauri',
-  'android',
-  'build',
-  '--debug',
-  '--target',
-  target,
-]
+const args = ['--filter', '@quyan/client', 'tauri', 'android', 'build']
+if (process.argv.includes('--debug')) args.push('--debug')
+args.push('--target', target)
 const result = spawnSync('pnpm', args, {
   cwd: root,
   env: process.env,
