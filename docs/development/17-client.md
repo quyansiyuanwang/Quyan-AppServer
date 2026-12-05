@@ -44,7 +44,7 @@ QUYAN_API_BASE_URL=https://api.example.com \
 pnpm run build:client:android
 ```
 
-上述地址在编译期写入客户端。未配置时登录和 API 调用会返回明确的配置错误，不会回退到手机自身的 `localhost`。`adb reverse` 只用于开发，不能替代正式 App Link 与证书验证。
+默认生成 release 构建；仅在本地调试时追加 `-- --debug`。上述地址在编译期写入客户端。未配置时登录和 API 调用会返回明确的配置错误，不会回退到手机自身的 `localhost`。`adb reverse` 只用于开发，不能替代正式 App Link 与证书验证。
 
 ## 请求与权限
 
