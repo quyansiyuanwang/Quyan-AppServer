@@ -39,6 +39,8 @@ import type {
   ContentSafetySystemIncidentResponse,
 } from "@/api/dto/system/content-safety.dto";
 
+type ContentSafetyContext = { userId?: string; tokenConfig?: ContentSafetyPolicyOverride | null };
+
 type Rule = {
   id: string;
   type: ContentSafetyRuleType;
@@ -361,8 +363,7 @@ export class ContentSafetyService {
     );
   }
   private async resolveEffectivePolicy(userId: string, tokenConfig?: ContentSafetyPolicyOverride | null) {
-    const system = await this.getPublicConfig();
-    const user = await this.getUserConfig(userId);
+    const [system, user] = await Promise.all([this.getPublicConfig(), this.getUserConfig(userId)]);
     const pick = (key: keyof ContentSafetyPolicyOverride, fallback: unknown) =>
       tokenConfig && tokenConfig[key] !== undefined && tokenConfig[key] !== null
         ? tokenConfig[key]
@@ -401,54 +402,48 @@ export class ContentSafetyService {
       this.compiledRules.delete(key);
     }
   }
-  async hasLocalResponseRules(context?: { userId?: string; tokenConfig?: ContentSafetyPolicyOverride | null }) {
-    const effective = context?.userId
-      ? await this.getEffectivePolicy(context.userId, context.tokenConfig)
-      : await this.getPublicConfig();
+  private attemptPolicy(context?: ContentSafetyContext) {
+    return context?.userId ? this.getEffectivePolicy(context.userId, context.tokenConfig) : this.getPublicConfig();
+  }
+  private async enabledDirectionConfig(direction: ContentSafetyDirection, context?: ContentSafetyContext) {
+    const effective = await this.attemptPolicy(context);
+    return effective[`${direction}Enabled`] ? this.config(direction, effective) : undefined;
+  }
+  async hasLocalResponseRules(context?: ContentSafetyContext) {
+    const effective = await this.attemptPolicy(context);
     return effective.responseEnabled && (await this.rules("response", context?.userId)).length > 0;
   }
-  /** Only bypass materialization when the same attempt snapshot proves there is no inspection. */
-  async requiresBody(
-    direction: ContentSafetyDirection,
-    context?: { userId?: string; tokenConfig?: ContentSafetyPolicyOverride | null },
-  ) {
+  /** Only bypass materialization when the same attempt snapshot proves there is nothing to inspect. */
+  async requiresBody(direction: ContentSafetyDirection, context?: ContentSafetyContext) {
     try {
-      const effective = context?.userId
-        ? await this.getEffectivePolicy(context.userId, context.tokenConfig)
-        : await this.getPublicConfig();
-      const config = await this.config(direction, effective);
-      return config.enabled && (config.aiEnabled || (await this.rules(direction, context?.userId)).length > 0);
+      const config = await this.enabledDirectionConfig(direction, context);
+      return !!config && (config.aiEnabled || (await this.rules(direction, context?.userId)).length > 0);
     } catch {
       return true;
     }
   }
-  async prepareAttempt(context?: { userId?: string; tokenConfig?: ContentSafetyPolicyOverride | null }) {
-    const effective = context?.userId
-      ? await this.getEffectivePolicy(context.userId, context.tokenConfig)
-      : await this.getPublicConfig();
+  async prepareAttempt(context?: ContentSafetyContext) {
+    const effective = await this.attemptPolicy(context);
+    // Only populate the attempt snapshot for directions whose effective policy enables inspection.
     await Promise.all([
-      this.config("request", effective),
-      this.config("response", effective),
-      this.rules("request", context?.userId),
-      this.rules("response", context?.userId),
+      ...(effective.requestEnabled ? [this.config("request", effective), this.rules("request", context?.userId)] : []),
+      ...(effective.responseEnabled
+        ? [this.config("response", effective), this.rules("response", context?.userId)]
+        : []),
     ]);
     return effective;
   }
-  private async config(direction: ContentSafetyDirection, effective?: Record<string, unknown>) {
-    return attemptValue(this, "resolved-config:" + direction + ":" + JSON.stringify(effective ?? null), () =>
+  private async config(direction: ContentSafetyDirection, effective: Record<string, unknown>) {
+    return attemptValue(this, "resolved-config:" + direction + ":" + JSON.stringify(effective), () =>
       this.resolveDirectionConfig(direction, effective),
     );
   }
-  private async resolveDirectionConfig(direction: ContentSafetyDirection, effective?: Record<string, unknown>) {
+  private async resolveDirectionConfig(direction: ContentSafetyDirection, effective: Record<string, unknown>) {
     const values = await this.policyValues();
     const prefix = direction === "request" ? "REQUEST" : "RESPONSE";
     const key = CONFIG_KEYS.CONTENT_SAFETY;
     const aiEnabled = values[key[`${prefix}_AI_ENABLED` as "REQUEST_AI_ENABLED" | "RESPONSE_AI_ENABLED"]] === "true";
     return {
-      enabled:
-        effective?.[`${prefix === "REQUEST" ? "request" : "response"}Enabled`] !== undefined
-          ? Boolean(effective[`${prefix === "REQUEST" ? "request" : "response"}Enabled`])
-          : values[key[`${prefix}_ENABLED` as "REQUEST_ENABLED" | "RESPONSE_ENABLED"]] !== "false",
       action: (() => {
         const candidate =
           (effective?.[`${prefix === "REQUEST" ? "request" : "response"}Action`] as ContentSafetyAction) ||
@@ -725,14 +720,11 @@ export class ContentSafetyService {
   async evaluate(
     direction: ContentSafetyDirection,
     text: string,
-    context?: { userId?: string; tokenConfig?: ContentSafetyPolicyOverride | null },
+    context?: ContentSafetyContext,
   ): Promise<ContentSafetyEvaluation> {
-    let config: Awaited<ReturnType<ContentSafetyService["config"]>>;
+    let config: Awaited<ReturnType<ContentSafetyService["enabledDirectionConfig"]>>;
     try {
-      const effective = context?.userId
-        ? await this.getEffectivePolicy(context.userId, context.tokenConfig)
-        : await this.getPublicConfig();
-      config = await this.config(direction, effective);
+      config = await this.enabledDirectionConfig(direction, context);
     } catch {
       return {
         text,
@@ -745,7 +737,7 @@ export class ContentSafetyService {
         auditCost: 0,
       };
     }
-    if (!config.enabled)
+    if (!config)
       return {
         text,
         action: "allow",
@@ -792,14 +784,11 @@ export class ContentSafetyService {
   async evaluateLocal(
     direction: ContentSafetyDirection,
     text: string,
-    context?: { userId?: string; tokenConfig?: ContentSafetyPolicyOverride | null },
+    context?: ContentSafetyContext,
   ): Promise<ContentSafetyEvaluation> {
-    let config: Awaited<ReturnType<ContentSafetyService["config"]>>;
+    let config: Awaited<ReturnType<ContentSafetyService["enabledDirectionConfig"]>>;
     try {
-      const effective = context?.userId
-        ? await this.getEffectivePolicy(context.userId, context.tokenConfig)
-        : await this.getPublicConfig();
-      config = await this.config(direction, effective);
+      config = await this.enabledDirectionConfig(direction, context);
     } catch {
       return {
         text,
@@ -812,7 +801,7 @@ export class ContentSafetyService {
         auditCost: 0,
       };
     }
-    if (!config.enabled)
+    if (!config)
       return {
         text,
         action: "allow",

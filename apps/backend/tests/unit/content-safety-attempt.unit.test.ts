@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { CONFIG_KEYS } from "@/constant/config-keys";
 import { ContentSafetyService } from "@/services/system/content-safety.service";
 import {
   withContentSafetyAttempt,
@@ -10,6 +11,11 @@ import { DEFAULT_CONTENT_SAFETY_RULES, FULL_PRIVATE_KEY_PATTERN } from "@/util/c
 import { productionSafetyRules } from "../fixtures/content-safety-production-rules";
 import { AIResourceConfigService } from "@/services/infrastructure/ai-resource-config.service";
 import { AI_RESOURCE_DEFAULTS } from "@/config/ai-resource-policy";
+const disabledDirections = {
+  [CONFIG_KEYS.CONTENT_SAFETY.REQUEST_ENABLED]: "false",
+  [CONFIG_KEYS.CONTENT_SAFETY.RESPONSE_ENABLED]: "false",
+};
+
 describe("attempt-scoped content safety", () => {
   it("allows ordinary system prompts, tools, code and configuration examples", () => {
     const rule = new RegExp(FULL_PRIVATE_KEY_PATTERN, "iu");
@@ -30,6 +36,81 @@ describe("attempt-scoped content safety", () => {
     expect(rule.test("-----BEGIN RSA PRIVATE KEY-----\n" + material + "\n-----END RSA PRIVATE KEY-----")).toBe(true);
     expect(rule.test("-----BEGIN RSA PRIVATE KEY-----\n" + material + "\n-----END EC PRIVATE KEY-----")).toBe(false);
     expect(rule.test("-----BEGIN PRIVATE KEY-----short-----END PRIVATE KEY-----")).toBe(false);
+  });
+  it("reuses the disabled policy without resolving direction configs or querying rules", async () => {
+    const repository = {
+      listRulesForUser: vi.fn(),
+      listRules: vi.fn(),
+      getUserConfig: vi.fn(async () => null),
+    };
+    const configs = {
+      getMultiple: vi.fn(async () => ({
+        ...disabledDirections,
+        [CONFIG_KEYS.CONTENT_SAFETY.REQUEST_AI_ENABLED]: "true",
+        [CONFIG_KEYS.CONTENT_SAFETY.AI_API_KEY]: "invalid-ciphertext",
+      })),
+    };
+    const service = new (ContentSafetyService as any)(configs, repository, {}, {}, {}) as ContentSafetyService;
+    const resolveDirection = vi.spyOn(service as any, "resolveDirectionConfig");
+    const context = { userId: "u" };
+    await withContentSafetyAttempt(async () => {
+      const [policy, repeatedPolicy] = await Promise.all([
+        service.prepareAttempt(context),
+        service.prepareAttempt(context),
+      ]);
+      expect(policy).toMatchObject({ requestEnabled: false, responseEnabled: false });
+      expect(repeatedPolicy).toBe(policy);
+      for (const direction of ["request", "response"] as const) {
+        expect(await service.requiresBody(direction, context)).toBe(false);
+        expect(await service.evaluate(direction, "fixture text", context)).toMatchObject({
+          text: "fixture text",
+          action: "allow",
+          matched: false,
+        });
+        expect(await service.evaluateLocal(direction, "fixture text", context)).toMatchObject({
+          action: "allow",
+          matched: false,
+        });
+      }
+      expect(await service.hasLocalResponseRules(context)).toBe(false);
+    });
+    expect(configs.getMultiple).toHaveBeenCalledOnce();
+    expect(repository.getUserConfig).toHaveBeenCalledOnce();
+    expect(repository.listRulesForUser).not.toHaveBeenCalled();
+    expect(repository.listRules).not.toHaveBeenCalled();
+    expect(resolveDirection).not.toHaveBeenCalled();
+  });
+  it.each([
+    { active: "request", inactive: "response", tokenConfig: undefined },
+    { active: "response", inactive: "request", tokenConfig: { requestEnabled: false, responseEnabled: true } },
+  ] as const)("only prepares the effective $active policy after user and token overrides", async (fixture) => {
+    const repository = {
+      listRulesForUser: vi.fn(async () => [
+        { id: "r", type: "literal", pattern: "fixture text", direction: "both", action: "unreachable", priority: 1 },
+      ]),
+      getUserConfig: vi.fn(async () => ({ requestEnabled: true, responseEnabled: false })),
+    };
+    const configs = { getMultiple: vi.fn(async () => disabledDirections) };
+    const service = new (ContentSafetyService as any)(configs, repository, {}, {}, {}) as ContentSafetyService;
+    const resolveDirection = vi.spyOn(service as any, "resolveDirectionConfig");
+    const context = { userId: "u", tokenConfig: fixture.tokenConfig };
+    await withContentSafetyAttempt(async () => {
+      const policy = await service.prepareAttempt(context);
+      expect(policy).toMatchObject({ [`${fixture.active}Enabled`]: true, [`${fixture.inactive}Enabled`]: false });
+      expect(await service.evaluateLocal(fixture.active, "fixture text", context)).toMatchObject({
+        ruleId: "r",
+        action: "unreachable",
+        matched: true,
+      });
+      expect(await service.evaluateLocal(fixture.inactive, "fixture text", context)).toMatchObject({
+        action: "allow",
+        matched: false,
+      });
+    });
+    expect(configs.getMultiple).toHaveBeenCalledOnce();
+    expect(repository.getUserConfig).toHaveBeenCalledOnce();
+    expect(repository.listRulesForUser).toHaveBeenCalledOnce();
+    expect(resolveDirection).toHaveBeenCalledExactlyOnceWith(fixture.active, expect.anything());
   });
   it("queries effective rules once per attempt and applies updates on the next attempt", async () => {
     let pattern = "secret";
