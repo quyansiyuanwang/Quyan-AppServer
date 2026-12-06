@@ -2,6 +2,8 @@ import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { PrismaClient } from "@prisma/client";
 import { assertSharedLogDirectory, checkRelayNodeReadiness } from "../src/config/relay-node-readiness";
+import { assertPrimaryReleaseMatches } from "../src/config/relay-node-release";
+import { BUILD_INFO } from "../src/generated/buildInfo";
 
 async function main() {
   let env: typeof import("../src/config/env").env;
@@ -44,7 +46,14 @@ async function main() {
     process.exitCode = 1;
     return;
   }
-  console.log("Relay preflight passed: MySQL, Redis, NFSv4 and migration status");
+  try {
+    await assertPrimaryReleaseMatches(env.redis, BUILD_INFO.commitHash);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : "Relay primary release check failed");
+    process.exitCode = 1;
+    return;
+  }
+  console.log("Relay preflight passed: MySQL, Redis, NFSv4, migration status and matching primary release");
 }
 
 void main().catch(() => {

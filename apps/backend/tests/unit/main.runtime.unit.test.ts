@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 
 const port = 10001;
+const commitHash = "a".repeat(40);
 const originalSend = process.send;
 const originalExitCode = process.exitCode;
 
-function mockRuntime({ role = "primary", isDevelopment = false, stallOnClose = false } = {}) {
+function mockRuntime({ role = "primary", isDevelopment = false, sharedPrimary = false, stallOnClose = false } = {}) {
   const serverEvents = new EventEmitter();
   const listen = vi.fn();
   const close = vi.fn((callback: () => void) => {
@@ -26,11 +27,25 @@ function mockRuntime({ role = "primary", isDevelopment = false, stallOnClose = f
   const stopResources = vi.fn();
   const checkDatabaseConnection = vi.fn();
   const checkRelayNodeReadiness = vi.fn().mockResolvedValue(undefined);
+  const assertPrimaryReleaseMatches = vi.fn().mockResolvedValue(undefined);
+  const heartbeat = {
+    start: vi.fn().mockResolvedValue(undefined),
+    markReady: vi.fn().mockResolvedValue(undefined),
+    stop: vi.fn().mockResolvedValue(undefined),
+  };
+  const createPrimaryReleaseHeartbeat = vi.fn(() => heartbeat);
   const getRemoteTerminalGateway = vi.fn();
   const getAgentGateway = vi.fn(() => ({ handleUpgrade: vi.fn(), close: vi.fn() }));
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const env = {
-    runtime: { nodeRole: role, port, isDevelopment },
+    runtime: {
+      nodeRole: role,
+      port,
+      isDevelopment,
+      isProduction: !isDevelopment,
+      logging: { nodeId: sharedPrimary ? "primary" : undefined },
+    },
+    redis: {},
     database: { hiddenUrl: "mysql://root:****@localhost:3306/app_test" },
   };
 
@@ -48,6 +63,11 @@ function mockRuntime({ role = "primary", isDevelopment = false, stallOnClose = f
   vi.doMock("../../src/config/env", () => ({ env }));
   vi.doMock("../../src/config/database", () => ({ checkDatabaseConnection, disconnectDatabase: vi.fn() }));
   vi.doMock("../../src/config/relay-node-readiness", () => ({ checkRelayNodeReadiness }));
+  vi.doMock("../../src/config/relay-node-release", () => ({
+    assertPrimaryReleaseMatches,
+    createPrimaryReleaseHeartbeat,
+  }));
+  vi.doMock("../../src/generated/buildInfo", () => ({ BUILD_INFO: { commitHash } }));
   vi.doMock("../../src/services/infrastructure/ai-resource-config.service", () => ({
     AIResourceConfigService: { getInstance: () => ({ start: startResourceConfig, stop: stopResourceConfig }) },
   }));
@@ -88,6 +108,9 @@ function mockRuntime({ role = "primary", isDevelopment = false, stallOnClose = f
     stopResources,
     checkDatabaseConnection,
     checkRelayNodeReadiness,
+    assertPrimaryReleaseMatches,
+    createPrimaryReleaseHeartbeat,
+    heartbeat,
     getRemoteTerminalGateway,
     getAgentGateway,
     logger,
@@ -116,6 +139,8 @@ describe("main runtime bootstrap", () => {
     expect(m.createApp).toHaveBeenCalledOnce();
     expect(m.setupService).toHaveBeenCalledOnce();
     expect(m.checkRelayNodeReadiness).not.toHaveBeenCalled();
+    expect(m.assertPrimaryReleaseMatches).not.toHaveBeenCalled();
+    expect(m.createPrimaryReleaseHeartbeat).not.toHaveBeenCalled();
     expect(m.startResourceConfig).toHaveBeenCalledWith({ requireSharedRead: false });
     expect(m.getRemoteTerminalGateway).toHaveBeenCalledOnce();
     expect(m.getAgentGateway).toHaveBeenCalledOnce();
@@ -160,6 +185,8 @@ describe("main runtime bootstrap", () => {
     await vi.waitFor(() => expect(m.listen).toHaveBeenCalledExactlyOnceWith(port, "127.0.0.1"));
 
     expect(m.checkRelayNodeReadiness).toHaveBeenCalledExactlyOnceWith(m.env, m.checkDatabaseConnection);
+    expect(m.assertPrimaryReleaseMatches).toHaveBeenCalledExactlyOnceWith(m.env.redis, commitHash);
+    expect(m.assertPrimaryReleaseMatches).toHaveBeenCalledBefore(m.startResourceConfig);
     expect(m.startResourceConfig).toHaveBeenCalledExactlyOnceWith({ requireSharedRead: true });
     expect(m.getRemoteTerminalGateway).not.toHaveBeenCalled();
     expect(m.getAgentGateway).not.toHaveBeenCalled();
@@ -176,9 +203,61 @@ describe("main runtime bootstrap", () => {
     await import("../../src/main");
     await vi.waitFor(() => expect(m.exit).toHaveBeenCalledExactlyOnceWith(1));
     expect(error).toHaveBeenCalledExactlyOnceWith("Relay node Redis check failed");
+    expect(m.assertPrimaryReleaseMatches).not.toHaveBeenCalled();
     expect(m.createApp).not.toHaveBeenCalled();
     expect(m.setupService).not.toHaveBeenCalled();
     expect(m.listen).not.toHaveBeenCalled();
     expect(m.send).not.toHaveBeenCalled();
+  });
+
+  it("does not initialize shared resources or listen on release mismatch", async () => {
+    const m = mockRuntime({ role: "relay" });
+    m.assertPrimaryReleaseMatches.mockRejectedValueOnce(new Error("Relay release mismatch"));
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await import("../../src/main");
+    await vi.waitFor(() => expect(m.exit).toHaveBeenCalledExactlyOnceWith(1));
+    expect(error).toHaveBeenCalledExactlyOnceWith("Relay release mismatch");
+    expect(m.startResourceConfig).not.toHaveBeenCalled();
+    expect(m.setupService).not.toHaveBeenCalled();
+    expect(m.listen).not.toHaveBeenCalled();
+    expect(m.send).not.toHaveBeenCalled();
+  });
+
+  it("registers a shared production primary before listening, then keeps its lease through HTTP drain", async () => {
+    const m = mockRuntime({ sharedPrimary: true });
+    let completeRegistration!: () => void;
+    m.heartbeat.start.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        completeRegistration = resolve;
+      }),
+    );
+    await import("../../src/main");
+    expect(m.createPrimaryReleaseHeartbeat).toHaveBeenCalledExactlyOnceWith(
+      m.env.redis,
+      commitHash,
+      expect.any(Function),
+    );
+    expect(m.listen).not.toHaveBeenCalled();
+    expect(m.startResourceConfig).not.toHaveBeenCalled();
+    completeRegistration();
+    await vi.waitFor(() => expect(m.listen).toHaveBeenCalledWith(port));
+    expect(m.heartbeat.markReady).not.toHaveBeenCalled();
+    m.server.emit("listening");
+    await vi.waitFor(() => expect(m.send).toHaveBeenCalledExactlyOnceWith("ready"));
+    expect(m.heartbeat.markReady).toHaveBeenCalledBefore(m.send);
+    m.handlers.get("SIGTERM")?.();
+    await vi.waitFor(() => expect(m.heartbeat.stop).toHaveBeenCalledOnce());
+    expect(m.close).toHaveBeenCalledBefore(m.heartbeat.stop);
+  });
+
+  it("does not start a shared primary that cannot register its release", async () => {
+    const m = mockRuntime({ sharedPrimary: true });
+    m.heartbeat.start.mockRejectedValueOnce(new Error("Primary could not register its release in shared Redis"));
+    await import("../../src/main");
+    await vi.waitFor(() => expect(process.exitCode).toBe(1));
+    expect(m.startResourceConfig).not.toHaveBeenCalled();
+    expect(m.listen).not.toHaveBeenCalled();
+    expect(m.logger.error).toHaveBeenCalledWith("Backend initialization failed", { error: expect.any(Error) });
   });
 });

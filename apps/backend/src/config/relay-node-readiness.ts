@@ -1,10 +1,9 @@
 import { accessSync, constants, lstatSync, readFileSync, realpathSync, statfsSync } from "node:fs";
 import { isIP } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
-import Redis from "ioredis";
+import { RELAY_PROBE_TIMEOUT_MS, withAuthenticatedNodeRedis } from "./relay-node-redis";
 import type { Environment } from "./env";
 
-const PROBE_TIMEOUT_MS = 8_000;
 const MOUNTINFO = "/proc/self/mountinfo";
 
 /** Require an exact NFSv4 mount rather than an underlying local directory. */
@@ -63,27 +62,9 @@ function assertSharedEndpoint(host: string | undefined, kind: "MySQL" | "Redis")
 }
 
 export async function pingSharedRedis(config: Environment["redis"]): Promise<void> {
-  const client = new Redis({
-    host: config.host,
-    port: config.port,
-    enableReadyCheck: false,
-    lazyConnect: true,
-    connectTimeout: PROBE_TIMEOUT_MS,
-    commandTimeout: PROBE_TIMEOUT_MS,
-    retryStrategy: () => null,
-    enableOfflineQueue: false,
-  });
-  // Surface only a component-level diagnostic; raw driver errors can include connection details.
-  client.on("error", () => {});
-  try {
-    await client.connect();
-    if (!config.password || (await client.auth(config.password)) !== "OK")
-      throw new Error("Redis authentication failed");
-    await client.select(config.db);
+  await withAuthenticatedNodeRedis(config, async (client) => {
     if ((await client.ping()) !== "PONG") throw new Error("unexpected Redis reply");
-  } finally {
-    client.disconnect();
-  }
+  });
 }
 
 async function probe(label: string, check: () => Promise<unknown>): Promise<void> {
@@ -91,7 +72,7 @@ async function probe(label: string, check: () => Promise<unknown>): Promise<void
   try {
     await Promise.race([
       check(),
-      delay(PROBE_TIMEOUT_MS, undefined, { signal: timer.signal }).then(() => {
+      delay(RELAY_PROBE_TIMEOUT_MS, undefined, { signal: timer.signal }).then(() => {
         throw new Error("probe timed out");
       }),
     ]);
