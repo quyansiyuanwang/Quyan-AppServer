@@ -1,3 +1,5 @@
+import { CONFIG_KEYS } from "@/constant/config-keys";
+import { ContentSafetyService } from "@/services/system/content-safety.service";
 import { getAIResourceConfig } from "@/services/infrastructure/ai-resource-config.service";
 import { EventEmitter } from "events";
 import http from "http";
@@ -214,6 +216,7 @@ const createService = (
   overrides: {
     redis?: Record<string, any>;
     relayConfig?: Record<string, any>;
+    contentSafetyService?: ContentSafetyService;
   } = {},
 ) => {
   const relayTokenRepo = {
@@ -366,7 +369,7 @@ const createService = (
     undefined,
     configService as any,
     relayChannelService as any,
-    contentSafetyService as any,
+    overrides.contentSafetyService ?? (contentSafetyService as any),
   );
 
   return {
@@ -1844,13 +1847,30 @@ describe("RelayProxyService failover", () => {
     relayToken.failoverConfig.retryStatusCodes = ["401", "403", "405"];
 
     const req = createRequest();
-    const { service, relayTokenRepo, usageChargeService } = createService();
+    const disabledDirections = {
+      [CONFIG_KEYS.CONTENT_SAFETY.REQUEST_ENABLED]: "false",
+      [CONFIG_KEYS.CONTENT_SAFETY.RESPONSE_ENABLED]: "false",
+    };
+    const getMultiple = vi
+      .fn()
+      .mockResolvedValueOnce(disabledDirections)
+      .mockResolvedValue({ ...disabledDirections, [CONFIG_KEYS.CONTENT_SAFETY.REQUEST_ENABLED]: "true" });
+    const safetyRepository = {
+      getUserConfig: vi.fn(async () => null),
+      listRulesForUser: vi.fn(async () => []),
+    };
+    const contentSafetyService = new (ContentSafetyService as any)({ getMultiple }, safetyRepository, {}, {}, {});
+    const { service, relayTokenRepo, usageChargeService } = createService({ contentSafetyService });
 
     axiosMock
-      .mockResolvedValueOnce({
-        status: 401,
-        headers: { "content-type": "application/json" },
-        data: { error: { message: "primary unauthorized" } },
+      .mockImplementationOnce(async () => {
+        expect(getMultiple).toHaveBeenCalledOnce();
+        expect(safetyRepository.listRulesForUser).not.toHaveBeenCalled();
+        return {
+          status: 401,
+          headers: { "content-type": "application/json" },
+          data: { error: { message: "primary unauthorized" } },
+        };
       })
       .mockResolvedValueOnce({
         status: 200,
@@ -1866,6 +1886,9 @@ describe("RelayProxyService failover", () => {
 
     expect(result.status).toBe(200);
     expect(axiosMock).toHaveBeenCalledTimes(2);
+    expect(getMultiple).toHaveBeenCalledTimes(2);
+    expect(safetyRepository.getUserConfig).toHaveBeenCalledTimes(2);
+    expect(safetyRepository.listRulesForUser).toHaveBeenCalledOnce();
     expect(relayTokenRepo.createSwitchLog).toHaveBeenCalledWith(
       expect.objectContaining({
         relayTokenId: "token-1",
