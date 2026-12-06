@@ -9,6 +9,8 @@ import { createApp, setupService } from "./app";
 import { createServer } from "node:http";
 import { checkDatabaseConnection, disconnectDatabase } from "./config/database";
 import { checkRelayNodeReadiness } from "./config/relay-node-readiness";
+import { assertPrimaryReleaseMatches, createPrimaryReleaseHeartbeat } from "./config/relay-node-release";
+import { BUILD_INFO } from "./generated/buildInfo";
 import { env } from "./config/env";
 import { disposeRequestLogService } from "./middleware/logging";
 import { RemoteTerminalGatewayBootstrap } from "./modules/remote-terminal/gateway/bootstrap";
@@ -19,14 +21,22 @@ import { AgentRuntimeGateway } from "./services/agent/agent-runtime.gateway";
 
 async function startBackend() {
   const relayNode = env.runtime.nodeRole === "relay";
-  if (relayNode) await checkRelayNodeReadiness(env, checkDatabaseConnection);
+  if (relayNode) {
+    await checkRelayNodeReadiness(env, checkDatabaseConnection);
+    await assertPrimaryReleaseMatches(env.redis, BUILD_INFO.commitHash);
+  }
+  const logger = getLogger("Main", LogCategory.UTIL);
+  const primaryRelease =
+    !relayNode && env.runtime.isProduction && env.runtime.logging.nodeId
+      ? createPrimaryReleaseHeartbeat(env.redis, BUILD_INFO.commitHash, (message) => logger.warn(message))
+      : undefined;
+  await primaryRelease?.start();
   await AIResourceConfigService.getInstance().start({ requireSharedRead: relayNode });
   if (relayPayloadStorageEnabled()) await getRelayPayloadStore().start();
   const app = createApp();
   const stopServices = setupService();
   const port = env.runtime.port;
   const isDev = env.runtime.isDevelopment;
-  const logger = getLogger("Main", LogCategory.UTIL);
   const remoteTerminalGatewayBootstrap = relayNode
     ? undefined
     : new RemoteTerminalGatewayBootstrap(RemoteTerminalGatewayService.getInstance(), app);
@@ -43,11 +53,15 @@ async function startBackend() {
       logger.info(`📄 OpenAPI JSON: http://localhost:${port}/docs/openapi.json`);
     }
 
-    // Notify PM2 that the app is ready (for cluster mode with wait_ready: true)
-    if (process.send) {
-      process.send("ready");
-      logger.info("Sent 'ready' signal to PM2");
-    }
+    // Attempt to publish readiness before PM2 starts draining the outgoing release.
+    const notifyPm2 = () => {
+      if (process.send) {
+        process.send("ready");
+        logger.info("Sent 'ready' signal to PM2");
+      }
+    };
+    if (primaryRelease) void primaryRelease.markReady().then(notifyPm2);
+    else notifyPm2();
   });
 
   server.on("upgrade", (request, socket, head) => {
@@ -97,6 +111,7 @@ async function startBackend() {
       await closeRelayPayloadStore();
       await RedisService.getInstance().close();
       await disconnectDatabase();
+      await primaryRelease?.stop();
       logger.info("Graceful shutdown completed");
       process.exitCode = 0;
     } catch (error) {

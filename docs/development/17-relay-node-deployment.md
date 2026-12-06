@@ -68,8 +68,28 @@
    ```
 
    `SERVER_LOG_NODE_ID` 必须在节点间唯一。如果启用 Relay 请求/响应落盘（hybrid），继续用每台服务器独立的本地目录，不要用 NFS 日志盘。不要把 MySQL/Redis 的开发或测试配置混入生产，也不要在 PM2 环境中留有覆盖生产 `.env` 的旧值。
-3. 从新机源码部署目录运行 `ENV_FILE_PATH=/etc/appserver/.env bash apps/backend/scripts/deploy-bun-pm2.sh --no-logs`。它生成构建，完成预检后才启动或 reload PM2。现有构建可用相同命令加 `--check-only` 验证，不启动 PM2。预检以生产配置检查实际 MySQL 查询、Redis 认证/所选逻辑库的 `PING`、Prisma 迁移状态和 NFS 权限；失败先修复，不要在新机执行迁移、seed 或 `db push`。每次升级仍先发布原机，确认新机迁移状态通过后再发布新机。原有 CI 不会自动部署这台新服务器。不要在部署目录保留另一份含冲突值的 `.env`；PM2 进程变量优先于指定文件。确认进程就绪和本机端口绑定后，可按原有运维流程执行 `pm2 save`。
+
+3. 从新机源码部署目录运行 `ENV_FILE_PATH=/etc/appserver/.env bash apps/backend/scripts/deploy-bun-pm2.sh --no-logs`。它生成构建，完成预检后才启动或 reload PM2。现有构建可用相同命令加 `--check-only` 验证，不启动 PM2。预检以生产配置检查实际 MySQL 查询、Redis 认证/所选逻辑库的 `PING`、Prisma 迁移状态和 NFS 权限；失败先修复，不要在新机执行迁移、seed 或 `db push`。每次升级仍先发布原机，等主端相同版本就绪，再发布新机。原有 CI 不会自动部署这台新服务器。不要在部署目录保留另一份含冲突值的 `.env`；PM2 进程变量优先于指定文件。确认进程就绪和本机端口绑定后，可按原有运维流程执行 `pm2 save`。
 4. 新机 PM2 就绪后，用 [`appserver-relay-node.conf.example`](../../deployment/nginx/appserver-relay-node.conf.example) 配置独立域名、证书和本机后端端口，执行 `nginx -t` 再 reload。该模板假定 Nginx 是唯一代理；如果以后接入 CDN/LB，须另行验证真实 IP 的信任边界和日志脱敏，不能直接对任意客户端转发头设置信任。应直接向用户提供 HTTPS URL，不要通过 HTTP 发送令牌。按实际环境用 DNS-01 或独立 ACME 规则维护证书。原入口的日志同步采用 [原 AI 反代模板](../../deployment/nginx/appserver-ai.conf.example) 的脱敏格式（无需改变域名或路由）；若还有其他代理接收 Relay 请求，也应删除这些请求的原始请求行和请求头日志。
+
+### 主副节点版本门禁
+
+- 使用共享日志配置的生产主端在启动前，用现有 Redis 认证和逻辑库登记每个 PM2 worker 的完整构建 SHA，监听就绪后更新为 `ready`。登记失败会阻止该主端 worker 启动，避免在没有版本记录时进入服务。未启用共享日志的单机主端不受影响。不需要额外端口、密钥或数据库迁移；共享 Redis 账号需允许读取、写入和更新该命名空间的版本租约。
+- 副端的部署预检及进程启动均核对 Redis 中尚未过期的主端记录。所有在册主端 worker 必须与副端的完整 SHA 一致，且至少一个主端 worker 已就绪。主端缺席、版本未知、Redis 读取失败或 PM2 新旧 SHA 同时存在均阻止副端启动；运行时以非零状态退出，不开放监听。主端正常停止会在 HTTP 排空后撤销自己的记录，异常退出后租约最长约 45 秒过期。
+- 首次启用时先发布支持版本登记的主端，确认没有登记功能的旧主端 worker 已退出，再安装下面的新版副端更新脚本并部署副端。旧版脚本不会为归档构建注入 SHA，新版副端不能使用缺少 SHA 的产物。检查只在部署预检和启动时执行，不会自动下线已经运行的副端。若一次发布会改变不向后兼容的数据库、Redis 或共享文件读写，先停止或排空旧副端，再发布主端和副端；回滚也要回到与主端一致的版本，不能假设脚本能在主端仍为新版本时启动旧副端。
+
+### systemd 托管副节点的一键更新
+
+如果副节点已用 `appserver-relay.service` 托管（工作目录为服务用户家目录下的 `appserver-relay-node-release-*/apps/backend`，配置为 `/etc/appserver/.env`，本地端口为 `10001`），可将 [`update-relay-node-master.sh`](../../deployment/scripts/update-relay-node-master.sh) 安装到服务用户的 `$HOME/appserver-relay-node-ops/bin/` 并设为仅该用户可执行。**先确认主端已部署最新 `master` 并完成该版本所需的迁移**；脚本从 GitHub API 获取 `master` 的 SHA，下载并验证该提交的源码归档后，将完整 SHA 注入构建，并保存在发布目录的 `.relay-master-sha` 中。预检通过共享 Redis 核对主端的运行版本，而不是把 GitHub `master` 视为已上线。
+
+```bash
+# 以副节点的服务账号运行；预备模式不重启、不需要 sudo。
+~/appserver-relay-node-ops/bin/update-relay-node-master.sh --prepare-only
+# 预检后切换；需要交互式 sudo，切换时在途请求可能中断。
+~/appserver-relay-node-ops/bin/update-relay-node-master.sh
+```
+
+脚本在独立目录构建并记录提交，以 systemd 服务组验证实际生产配置、MySQL、Redis、NFS 和迁移状态。预检失败不切换；副节点不执行迁移或 seed。首次切换会保留旧目录并让 systemd 原工作路径指向新发布目录，不改 unit 文件或 Nginx。启动后验证服务状态和本地模型列表的未认证 `401`；切换失败会尝试恢复旧版本并报告结果。`401` 只验证进程及路由就绪，不替代带测试 Token 的实际转发验收。
 
 ## 3. 验收、保留和回滚
 
