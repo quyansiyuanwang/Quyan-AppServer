@@ -3303,10 +3303,6 @@ export class RelayProxyService {
       let auditOutputTokens = 0;
       let auditCost = 0;
       let auditDurationMs = 0;
-      let contentSafetyConfig =
-        typeof (contentSafetyService as any).getEffectivePolicy === "function"
-          ? await contentSafetyService.getEffectivePolicy(relayToken.userId, relayToken.contentSafetyConfig as any)
-          : await contentSafetyService.getPublicConfig();
       const auditStats = {
         get inputTokens() {
           return auditInputTokens;
@@ -3392,11 +3388,16 @@ export class RelayProxyService {
 
           try {
             resetContentSafetyAttempt();
-            if (typeof contentSafetyService.prepareAttempt === "function")
-              contentSafetyConfig = await contentSafetyService.prepareAttempt({
-                userId: relayToken.userId,
-                tokenConfig: relayToken.contentSafetyConfig as any,
-              });
+            const safetyContext = {
+              userId: relayToken.userId,
+              tokenConfig: relayToken.contentSafetyConfig as any,
+            };
+            const contentSafetyConfig =
+              typeof contentSafetyService.prepareAttempt === "function"
+                ? await contentSafetyService.prepareAttempt(safetyContext)
+                : typeof contentSafetyService.getEffectivePolicy === "function"
+                  ? await contentSafetyService.getEffectivePolicy(safetyContext.userId, safetyContext.tokenConfig)
+                  : await contentSafetyService.getPublicConfig();
             const modelRoute = resolutions.get(candidate) ?? routeFor(candidate);
             const effectiveModelName = modelRoute.effectiveModel ?? routeModel;
             const channelModelConfig = modelRoute.modelConfig;

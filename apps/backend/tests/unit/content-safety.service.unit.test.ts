@@ -11,14 +11,14 @@ const normalize = (value: string) => value.normalize("NFKC").replace(CONTROL_CHA
 describe("content safety rule data", () => {
   it("requires complete text for active rules, AI review and policy lookup failures", async () => {
     const service = Object.create(ContentSafetyService.prototype) as any;
-    service.getEffectivePolicy = vi.fn().mockResolvedValue({});
-    service.config = vi.fn().mockResolvedValue({ enabled: true, aiEnabled: false });
+    service.getEffectivePolicy = vi.fn().mockResolvedValue({ requestEnabled: true, responseEnabled: true });
+    service.config = vi.fn().mockResolvedValue({ aiEnabled: false });
     service.rules = vi.fn().mockResolvedValue([]);
     expect(await service.requiresBody("request", { userId: "fixture" })).toBe(false);
     service.rules.mockResolvedValue([{}]);
     expect(await service.requiresBody("request", { userId: "fixture" })).toBe(true);
     service.rules.mockResolvedValue([]);
-    service.config.mockResolvedValue({ enabled: true, aiEnabled: true });
+    service.config.mockResolvedValue({ aiEnabled: true });
     expect(await service.requiresBody("response", { userId: "fixture" })).toBe(true);
     service.getEffectivePolicy.mockRejectedValue(new Error("unavailable"));
     expect(await service.requiresBody("response", { userId: "fixture" })).toBe(true);
