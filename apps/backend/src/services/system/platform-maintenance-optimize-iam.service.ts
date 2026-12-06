@@ -4,8 +4,11 @@ import { IamAuthorizationService } from "@/iam/iam-authorization.service";
 import { auditIamDecision } from "@/iam/audit/iam-audit.service";
 import { getIamPrincipal } from "@/iam/request/principal-context";
 import { requestConditionContext } from "@/iam/request/condition-context";
-import { isMaintenanceDataset, platformMaintenanceDatasetArn } from "@/iam/resources/platform-maintenance-resources";
-import { DATA_MAINTENANCE_DATASETS, type DataMaintenanceDataset } from "@/constant/data-maintenance-datasets";
+import {
+  isMaintenanceOptimizeDataset,
+  platformMaintenanceDatasetArn,
+} from "@/iam/resources/platform-maintenance-resources";
+import { DATA_MAINTENANCE_OPTIMIZE_DATASETS } from "@/constant/data-maintenance-datasets";
 import { PlatformManagementReadRepository } from "@/store/system/platform-management-read.repository";
 import type { PlatformManagementReadStore } from "@/store/system/platform-management-read.store";
 import { PlatformMaintenanceOptimizeRepository } from "@/store/system/platform-maintenance-optimize.repository";
@@ -36,12 +39,12 @@ export class PlatformMaintenanceOptimizeIamService {
       identity.subjectUserId !== identity.principalUserId ||
       !Array.isArray(datasets) ||
       !datasets.length ||
-      datasets.length > DATA_MAINTENANCE_DATASETS.length ||
-      datasets.some((d) => !isMaintenanceDataset(d))
+      datasets.length > DATA_MAINTENANCE_OPTIMIZE_DATASETS.length ||
+      !datasets.every(isMaintenanceOptimizeDataset)
     )
       throw iamAccountDenied();
     const principal = { ...identity },
-      selected = [...new Set(datasets)] as DataMaintenanceDataset[],
+      selected = [...new Set(datasets)],
       resources = selected.map(platformMaintenanceDatasetArn),
       action = "quyan:system:data_maintenance:CreateOptimizeRun" as const;
     await this.iam.loadPolicies(principal);

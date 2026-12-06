@@ -11,6 +11,6 @@ export default defineDocsPage({
     'zh-CN': '设置保留策略、归档热数据与下载文件，按预览执行历史导入和表维护。',
   },
   tags: ['archive', 'cleanup', 'oss', 'retention', 'iam', 'authorization'],
-  updatedAt: '2026-10-30',
+  updatedAt: '2026-12-07',
   content: { en: contentEn, 'zh-CN': contentZh },
 })

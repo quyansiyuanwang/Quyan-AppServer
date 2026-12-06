@@ -1,8 +1,8 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/config/database";
 import { Permission } from "@quyan/shared";
-import { DATA_MAINTENANCE_DATASETS, DATA_MAINTENANCE_TABLES } from "@/constant/data-maintenance-datasets";
-import { isMaintenanceDataset } from "@/iam/resources/platform-maintenance-resources";
+import { DATA_MAINTENANCE_OPTIMIZE_DATASETS, DATA_MAINTENANCE_TABLES } from "@/constant/data-maintenance-datasets";
+import { isMaintenanceOptimizeDataset } from "@/iam/resources/platform-maintenance-resources";
 import { iamAccountDenied } from "../users/iam-account-principal";
 import { assertIamAccountUserMutation } from "../users/iam-account-user-mutation";
 import { platformManagementGroupSnapshot } from "../users/platform-management-principal";
@@ -36,9 +36,9 @@ export class PlatformMaintenanceOptimizeRepository implements PlatformMaintenanc
     if (
       guard.action !== "quyan:system:data_maintenance:CreateOptimizeRun" ||
       !datasets.length ||
-      datasets.length > DATA_MAINTENANCE_DATASETS.length ||
+      datasets.length > DATA_MAINTENANCE_OPTIMIZE_DATASETS.length ||
       new Set(datasets).size !== datasets.length ||
-      datasets.some((d) => !isMaintenanceDataset(d)) ||
+      datasets.some((d) => !isMaintenanceOptimizeDataset(d)) ||
       Object.keys(input).some((k) => !["items", "totalRows", "totalBytes"].includes(k)) ||
       !count(input.totalRows) ||
       input.totalRows > 2147483647 ||
@@ -47,7 +47,7 @@ export class PlatformMaintenanceOptimizeRepository implements PlatformMaintenanc
       new Set(input.items.map((i) => i.dataset)).size !== datasets.length ||
       input.items.some(
         (i) =>
-          !isMaintenanceDataset(i.dataset) ||
+          !isMaintenanceOptimizeDataset(i.dataset) ||
           !datasets.includes(i.dataset) ||
           i.tableName !== DATA_MAINTENANCE_TABLES[i.dataset] ||
           i.executable !== true ||

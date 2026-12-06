@@ -6,20 +6,15 @@ import { ElMessage, ElMessageBox } from '@/utils/elementPlusRuntime'
 import { i18ns } from '@/locales'
 import { dataMaintenanceService } from '@/service/dataMaintenanceService'
 
-const datasets = [
-  'api_logs',
-  'business_logs',
-  'notification_logs',
-  'track_events',
-  'heatmap_points',
-  'relay_usages',
-  'monthly_pass_usages',
-]
+import {
+  DATA_MAINTENANCE_DATASETS as importDatasets,
+  DATA_MAINTENANCE_OPTIMIZE_DATASETS as optimizeDatasets,
+} from '@quyan/shared'
 
-const selectedDatasets = ref([...datasets])
+const selectedDatasets = ref([...optimizeDatasets])
 const optimizePreview = ref<any | null>(null)
 const optimizeLoading = ref(false)
-const importDataset = ref<string>('api_logs')
+const importDataset = ref<string>(importDatasets[0])
 const selectedFile = ref<File | null>(null)
 const importPreview = ref<any | null>(null)
 const importLoading = ref(false)
@@ -31,9 +26,9 @@ const historyLoading = ref(false)
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
 const allSelected = computed({
-  get: () => selectedDatasets.value.length === datasets.length,
+  get: () => selectedDatasets.value.length === optimizeDatasets.length,
   set: (value: boolean) => {
-    selectedDatasets.value = value ? [...datasets] : []
+    selectedDatasets.value = value ? [...optimizeDatasets] : []
   },
 })
 
@@ -218,7 +213,7 @@ onBeforeUnmount(() => {
         <el-checkbox v-model="allSelected">{{ i18ns.t('dataMaintenance.selectAll') }}</el-checkbox>
       </div>
       <el-checkbox-group v-model="selectedDatasets" class="dataset-grid">
-        <el-checkbox v-for="dataset in datasets" :key="dataset" :label="dataset">
+        <el-checkbox v-for="dataset in optimizeDatasets" :key="dataset" :label="dataset">
           {{ label(dataset) }}
         </el-checkbox>
       </el-checkbox-group>
@@ -267,7 +262,7 @@ onBeforeUnmount(() => {
       <div class="import-controls">
         <el-select v-model="importDataset" :aria-label="i18ns.t('dataMaintenance.dataset')">
           <el-option
-            v-for="dataset in datasets"
+            v-for="dataset in importDatasets"
             :key="dataset"
             :label="label(dataset)"
             :value="dataset"
