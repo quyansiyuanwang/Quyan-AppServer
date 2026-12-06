@@ -60,6 +60,13 @@ export type RelayTokenChannelConfigWithChannel = Prisma.RelayTokenChannelConfigG
 }>;
 
 export type RelayTokenWithChannel = RelayTokenWithRelations;
+export type RelayProxyTokenIdentity = RelayToken & { user: { username: string } };
+/** Internal execution input; the proxy resolves channel bindings against its request graph. */
+export type RelayExecutionToken = RelayProxyTokenIdentity &
+  Pick<RelayTokenWithRelations, "failoverConfig" | "quotaWindows"> &
+  Partial<Pick<RelayTokenWithRelations, "channel" | "channelConfigs" | "automaticProxyPoolChannel">> & {
+    proxyChannelIds?: readonly string[];
+  };
 export type RelayTokenTransactionClient = Omit<
   Prisma.TransactionClient,
   "$connect" | "$disconnect" | "$on" | "$transaction" | "$use" | "$extends"
@@ -196,6 +203,8 @@ export interface RelayTokenStore {
   withSerializableTransaction<T>(callback: (tx: RelayTokenTransactionClient) => Promise<T>): Promise<T>;
   loadCompositionSnapshot(rootId: string): Promise<Map<string, RelayTokenWithRelations>>;
   findByToken(token: string): Promise<RelayTokenWithRelations | null>;
+  findProxyIdentityByToken(token: string): Promise<RelayProxyTokenIdentity | null>;
+  loadProxyRouting(token: RelayProxyTokenIdentity, includeQuotaWindows: boolean): Promise<RelayExecutionToken>;
   isCredentialOccupied(token: string, tx?: RelayTokenTransactionClient): Promise<boolean>;
   findById(id: string): Promise<RelayToken | null>;
   findByIdWithRelations(id: string): Promise<RelayTokenWithRelations | null>;

@@ -71,13 +71,23 @@ export class RelayConfigService {
   }
 
   async getRelayConfig(): Promise<RelayConfigDto> {
+    return this.readRelayConfig(() => this.fetchModelRates());
+  }
+
+  /** Forwarding uses the runtime limits; model resolution reads the catalog separately. */
+  async getRelayRuntimeConfig(): Promise<Omit<RelayConfigDto, "modelRates">> {
+    const { modelRates: _modelRates, ...config } = await this.readRelayConfig(async () => []);
+    return config;
+  }
+
+  private async readRelayConfig(readModelRates: () => Promise<ModelPricingItemDto[]>): Promise<RelayConfigDto> {
     let config;
     try {
       config = await this.relayConfigRepository.findLatestActive();
     } catch {
-      return projectRelayConfiguration(null, await this.fetchModelRates().catch(() => []));
+      return projectRelayConfiguration(null, await readModelRates().catch(() => []));
     }
-    const modelRates = await this.fetchModelRates();
+    const modelRates = await readModelRates();
     if (!config)
       config = await this.relayConfigRepository.create({ ...DEFAULT_RELAY_CONFIG, status: RECORD_STATUS.ACTIVE });
     return projectRelayConfiguration(config, modelRates);

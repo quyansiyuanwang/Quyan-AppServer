@@ -53,6 +53,7 @@ export interface RelayCapabilityGraphNode extends RelayCapabilityChannel {
 export interface RelayChannelGraphNode extends RelayChannel {
   poolMembers: RelayPoolMemberGraph[];
 }
+export type RelayRoutingGraph = ReadonlyMap<string, RelayChannelGraphNode>;
 
 interface EffectiveChannelConstraints {
   formats: Set<RelayConfiguredRequestFormat>;
@@ -245,11 +246,33 @@ export class RelayPoolResolverService {
     return [...leaves.values()];
   }
 
+  async preloadActiveRoutingGraph(): Promise<RelayRoutingGraph> {
+    const { channels, members } = await this.relayChannelRepository.listActiveRoutingSources();
+    const membersByPool = new Map<string, RelayPoolMemberGraph[]>();
+    const childrenByPool = new Map<string, RelayChannel[]>();
+    const add = <T>(index: Map<string, T[]>, key: string, value: T) => {
+      const rows = index.get(key);
+      if (rows) rows.push(value);
+      else index.set(key, [value]);
+    };
+    for (const { relayChannelId, ...member } of members) add(membersByPool, relayChannelId, member);
+    // Inactive children cannot resolve to a leaf in this graph, even if a legacy edge also names them.
+    for (const channel of channels) if (channel.pooledParentId) add(childrenByPool, channel.pooledParentId, channel);
+    return this.buildGraph(
+      channels.map((channel) => ({
+        ...channel,
+        poolMembers: membersByPool.get(channel.id),
+        pooledChildren: childrenByPool.get(channel.id),
+      })),
+    );
+  }
+
   async resolveActiveLeafCandidates(
     roots: Array<Pick<RelayChannel, "id"> | null | undefined>,
     orderMembers?: RelayPoolMemberOrderer,
+    graph?: RelayRoutingGraph,
   ): Promise<RelayResolvedChannelCandidate[]> {
-    const graph = await this.getGraph({});
+    graph ??= await this.getGraph({});
     const candidates = new Map<string, RelayResolvedChannelCandidate>();
 
     for (const root of roots) {
@@ -300,6 +323,12 @@ export class RelayPoolResolverService {
     const channels = options.includeDisabled
       ? await this.relayChannelRepository.listVisible()
       : await this.relayChannelRepository.listActive();
+    return this.buildGraph(channels);
+  }
+
+  private buildGraph(
+    channels: Array<RelayChannel & { poolMembers?: RelayPoolMemberGraph[]; pooledChildren?: RelayChannel[] }>,
+  ): Map<string, RelayChannelGraphNode> {
     const graph = new Map(
       channels.map((channel) => [channel.id, { ...channel, poolMembers: resolveEffectiveRelayPoolMembers(channel) }]),
     );

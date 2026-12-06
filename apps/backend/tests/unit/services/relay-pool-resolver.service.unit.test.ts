@@ -25,6 +25,7 @@ const createChannel = (id: string, overrides: Record<string, unknown> = {}) =>
 const createResolver = (channels: any[]) => {
   const relayChannelRepository = {
     listActive: vi.fn().mockResolvedValue(channels),
+    listActiveRoutingSources: vi.fn(),
     listVisible: vi.fn().mockResolvedValue(channels),
   };
   const ResolverCtor = RelayPoolResolverService as unknown as new (...args: any[]) => RelayPoolResolverService;
@@ -33,6 +34,57 @@ const createResolver = (channels: any[]) => {
 };
 
 describe("RelayPoolResolverService", () => {
+  it("uses one flat graph, keeping strict precedence, paths and billing equivalent", async () => {
+    const edge = (memberChannelId: string, priority: number) => ({
+      memberChannelId,
+      priority,
+      weight: 1,
+      enabled: true,
+    });
+    const strictDisabled = createChannel("strict-disabled", {
+      channelType: "pooled-member",
+      pooledParentId: "pooled",
+      pooledMemberEnabled: false,
+    });
+    const strictEnabled = createChannel("strict-enabled", {
+      channelType: "pooled-member",
+      pooledParentId: "pooled",
+      pooledMemberEnabled: true,
+      pooledPriority: 0,
+      pooledWeight: 2,
+    });
+    const legacy = createChannel("legacy");
+    const pooled = createChannel("pooled", {
+      channelType: "pooled",
+      poolMembers: [edge(strictDisabled.id, 0), edge(legacy.id, 1), edge(strictEnabled.id, 2), edge("inactive", 3)],
+      pooledChildren: [strictEnabled, strictDisabled],
+    });
+    const automatic = createChannel("auto", { channelType: "automatic-proxy-pool", poolMembers: [edge(pooled.id, 0)] });
+    const channels = [automatic, pooled, strictDisabled, strictEnabled, legacy];
+    const { resolver, relayChannelRepository } = createResolver(channels);
+    relayChannelRepository.listActiveRoutingSources.mockResolvedValue({
+      channels: channels.map(({ poolMembers: _members, pooledChildren: _children, ...channel }) => channel),
+      members: [automatic, pooled].flatMap((channel) =>
+        channel.poolMembers.map((member: ReturnType<typeof edge>) => ({ ...member, relayChannelId: channel.id })),
+      ),
+    });
+    const graph = await resolver.preloadActiveRoutingGraph();
+    const project = (candidates: Awaited<ReturnType<typeof resolver.resolveActiveLeafCandidates>>) =>
+      candidates.map((candidate) => [
+        candidate.resolvedChannel.id,
+        candidate.routingChannelIds,
+        candidate.billingChannel?.id,
+      ]);
+    const candidates = project(await resolver.resolveActiveLeafCandidates([automatic], undefined, graph));
+    expect(relayChannelRepository.listActiveRoutingSources).toHaveBeenCalledTimes(1);
+    expect(relayChannelRepository.listActive).not.toHaveBeenCalled();
+    expect(candidates).toEqual(project(await resolver.resolveActiveLeafCandidates([automatic])));
+    expect(candidates).toEqual([
+      [strictEnabled.id, [automatic.id, pooled.id, strictEnabled.id], pooled.id],
+      [legacy.id, [automatic.id, pooled.id, legacy.id], automatic.id],
+    ]);
+  });
+
   it("discovers capabilities from a credential-free graph without loading routing records", async () => {
     const { resolver, relayChannelRepository } = createResolver([]);
     const graph = new Map<string, RelayCapabilityGraphNode>([

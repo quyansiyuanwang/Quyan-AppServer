@@ -92,6 +92,41 @@ describe("RelayTokenRepository", () => {
     });
   });
 
+  it("reads proxy admission and routing without nested channels, preserving credential matching and bindings", async () => {
+    const credential = `sk-rlt-Fixture-${randomUUID()}`;
+    const legacy = toLegacyCredential(credential, "relayToken");
+    const token = await prisma.relayToken.create({
+      data: {
+        userId,
+        token: credential,
+        legacyToken: legacy,
+        channelId: primaryChannelId,
+        channelConfigs: { create: [{ channelId: secondaryChannelId, priority: 0 }] },
+        quotaWindows: { create: [{ quotaWindowHours: 3, quotaUnit: "request", quotaLimit: 20 }] },
+        failoverConfig: { create: { enabled: true, maxRetries: 3 } },
+      },
+    });
+    createdTokenIds.push(token.id);
+    const identity = await repository.findProxyIdentityByToken(legacy);
+    expect(identity).toMatchObject({ id: token.id, user: { username: expect.any(String) } });
+    expect(identity?.user).not.toHaveProperty("password");
+    expect(identity).not.toHaveProperty("channel");
+    await expect(repository.findProxyIdentityByToken(credential.toLowerCase())).resolves.toBeNull();
+    const models = await repository.loadProxyRouting(identity!, false);
+    expect(models).toMatchObject({ proxyChannelIds: [secondaryChannelId], quotaWindows: [] });
+    const forwarding = await repository.loadProxyRouting(identity!, true);
+    expect(forwarding).toMatchObject({
+      proxyChannelIds: [secondaryChannelId],
+      failoverConfig: { enabled: true, maxRetries: 3 },
+      quotaWindows: [{ quotaUnit: "request" }],
+    });
+    expect(Number(forwarding.quotaWindows[0]?.quotaWindowHours)).toBe(3);
+    await prisma.relayToken.update({ where: { id: token.id }, data: { legacyToken: null } });
+    const ambiguous = await prisma.relayToken.create({ data: { userId, token: legacy } });
+    createdTokenIds.push(ambiguous.id);
+    await expect(repository.findProxyIdentityByToken(credential)).resolves.toBeNull();
+  });
+
   it("creates failover config on token update when it does not exist", async () => {
     const relayToken = await repository.create({
       userId,

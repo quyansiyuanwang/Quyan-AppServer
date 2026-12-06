@@ -25,9 +25,10 @@ export async function streamingMiddleware(req: Request, res: Response, next: Nex
     const relayProxyService = new RelayProxyService();
 
     setAIRequestLogContext(res, { isStreaming: true, failureStage: "authentication" });
-    const relayToken = await relayTokenService.validateToken(
+    const relayToken = await relayTokenService.validateProxyToken(
       token,
       req,
+      "forward",
       resolveSupportRelayClientIp(req.headers, token),
     );
     await relayProxyService.forwardRequest(relayToken, req, res);

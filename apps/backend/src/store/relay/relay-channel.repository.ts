@@ -3,6 +3,7 @@ import { prisma } from "@/config/database";
 import { RELAY_CHANNEL_STATUS, VISIBLE_RELAY_CHANNEL_STATUSES } from "@/constant/relay-channel";
 import type { RelayChannel, Prisma } from "@prisma/client";
 import type {
+  ActiveRelayRoutingSources,
   RelayChannelManagementQuery,
   RelayChannelMemberInput,
   RelayChannelStore,
@@ -28,6 +29,8 @@ export const relayChannelManagementSelect = {
   submissionStatus: true,
   providers: { where: { status: 1 }, select: { commissionPercent: true } },
 } satisfies Prisma.RelayChannelSelect;
+
+const activeRelayChannelWhere = { status: RELAY_CHANNEL_STATUS.ENABLED, providerServiceEnabled: true } as const;
 
 const relayChannelInclude = {
   poolMembers: {
@@ -84,10 +87,21 @@ export class RelayChannelRepository implements RelayChannelStore {
   async listActive(tx?: RelayChannelTransactionClient): Promise<RelayChannel[]> {
     const client = tx ?? prisma;
     return client.relayChannel.findMany({
-      where: { status: RELAY_CHANNEL_STATUS.ENABLED, providerServiceEnabled: true },
+      where: activeRelayChannelWhere,
       orderBy: { createTime: "desc" },
       include: relayChannelInclude,
     });
+  }
+
+  async listActiveRoutingSources(): Promise<ActiveRelayRoutingSources> {
+    const [channels, members] = await Promise.all([
+      prisma.relayChannel.findMany({ where: activeRelayChannelWhere, orderBy: { createTime: "desc" } }),
+      prisma.relayChannelMember.findMany({
+        where: { relayChannel: activeRelayChannelWhere },
+        select: { relayChannelId: true, memberChannelId: true, priority: true, weight: true, enabled: true },
+      }),
+    ]);
+    return { channels, members };
   }
 
   async listVisible(tx?: RelayChannelTransactionClient): Promise<RelayChannel[]> {

@@ -26,9 +26,10 @@ export class RelayProxyController extends Controller {
     const token = extractRelayToken(request);
     if (!token) throw new UnauthorizedError("Invalid relay token", undefined, { messageKey: "relayToken.invalid" });
 
-    const relayToken = await this.relayTokenService.validateToken(
+    const relayToken = await this.relayTokenService.validateProxyToken(
       token,
       request,
+      "forward",
       resolveSupportRelayClientIp(request.headers, token),
     );
 
@@ -111,7 +112,7 @@ export class RelayProxyController extends Controller {
     const token = extractRelayToken(request);
     if (!token) throw new UnauthorizedError("Invalid relay token", undefined, { messageKey: "relayToken.invalid" });
 
-    const relayToken = await this.relayTokenService.validateToken(token, request);
+    const relayToken = await this.relayTokenService.validateProxyToken(token, request, "models");
     const filteredModelNames = await this.relayProxyService.getAvailableModelsForToken(
       relayToken,
       "openai-chat-completions",

@@ -191,6 +191,27 @@ describe("中转 AI 集成测试（插件化模拟上游）", () => {
     }
   });
 
+  it("rechecks revoked proxy credentials before listing models or contacting the upstream", async () => {
+    const authorization = `Bearer ${openaiRelayTokenValue}`;
+    const models = () => request(app).get("/relay/proxy/v1/models").set("Authorization", authorization);
+    expect((await models()).status).toBe(200);
+    const before = observedUpstreamRequests.length;
+    await prisma.relayToken.update({ where: { id: openaiRelayTokenId }, data: { status: 0 } });
+    try {
+      expect((await models()).status).toBe(404);
+      for (const stream of [false, true]) {
+        const response = await request(app)
+          .post("/relay/proxy/v1/chat/completions")
+          .set("Authorization", authorization)
+          .send({ model: openaiRelayModelId, stream, messages: [{ role: "user", content: "revoked fixture" }] });
+        expect(response.status).toBe(404);
+      }
+      expect(observedUpstreamRequests).toHaveLength(before);
+    } finally {
+      await prisma.relayToken.update({ where: { id: openaiRelayTokenId }, data: { status: 1 } });
+    }
+  });
+
   it("relay node starts required calendar refresh but not primary-only schedulers", async () => {
     const originalRole = env.runtime.nodeRole;
     const calendarStart = vi.spyOn(ChinaHolidayCalendarService.prototype, "start").mockImplementation(() => {});

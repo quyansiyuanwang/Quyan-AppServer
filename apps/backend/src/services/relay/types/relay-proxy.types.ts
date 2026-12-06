@@ -62,6 +62,7 @@ export interface RelayTokenAvailabilityInput {
   channel?: RelayChannel | null;
   routingMode?: string | null;
   automaticProxyPoolChannel?: RelayChannel | null;
+  proxyChannelIds?: readonly string[];
   blockedAutomaticProxyPoolChannelIds?: Prisma.JsonValue | string[] | null;
   channelConfigs?: Array<{ channel?: RelayChannel | null; priority?: number | null }> | null;
   failoverConfig?: {
@@ -116,6 +117,7 @@ export interface RelayUpstreamRequestContext {
 }
 
 export interface RelayStreamForwardParams extends RelayUpstreamRequestContext, RelayChannelExecutionContext {
+  relayConfig?: { preflightBufferLimitBytes?: number };
   upstreamStreamTimeout: number;
   allowRetryBeforeResponse?: boolean;
   retryStatusCodes?: string[];
