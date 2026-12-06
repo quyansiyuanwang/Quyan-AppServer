@@ -7,12 +7,20 @@ import type {
 } from "./types/relay-proxy.types";
 import type {
   RelayPoolMemberGraph,
+  RelayRoutingGraph,
   RelayPoolMemberOrderContext,
   RelayResolvedChannelCandidate,
 } from "./relay-pool-resolver.service";
 
+import type { AutoProxyPoolConfig } from "@/services/system/config.service";
+
+export interface RelayRoutingInputs {
+  graph: RelayRoutingGraph;
+  poolPolicy: AutoProxyPoolConfig;
+}
+
 export interface RelayAttemptPlannerHost {
-  getTopLevelAttemptChannels(token: RelayTokenAvailabilityInput): RelayChannel[];
+  getTopLevelAttemptChannels(token: RelayTokenAvailabilityInput, graph?: RelayRoutingGraph): RelayChannel[];
   resolveActiveLeafCandidates(
     channels: RelayChannel[],
     orderMembers: (
@@ -20,14 +28,22 @@ export interface RelayAttemptPlannerHost {
       members: RelayPoolMemberGraph[],
       context?: RelayPoolMemberOrderContext,
     ) => Promise<RelayPoolMemberGraph[]>,
+    graph?: RelayRoutingGraph,
   ): Promise<RelayResolvedChannelCandidate[]>;
   orderPooledMemberChannels(
     pool: RelayChannel,
     members: RelayPoolMemberGraph[],
     context?: RelayPoolMemberOrderContext,
   ): Promise<RelayPoolMemberGraph[]>;
-  getFailoverRuntimeConfig(token: RelayTokenAvailabilityInput): Promise<RelayFailoverRuntimeConfig>;
-  getPoolFailoverRuntimeConfig(channel: RelayChannel, poolSize: number): Promise<RelayFailoverRuntimeConfig>;
+  getFailoverRuntimeConfig(
+    token: RelayTokenAvailabilityInput,
+    poolPolicy?: AutoProxyPoolConfig,
+  ): Promise<RelayFailoverRuntimeConfig>;
+  getPoolFailoverRuntimeConfig(
+    channel: RelayChannel,
+    poolSize: number,
+    poolPolicy?: AutoProxyPoolConfig,
+  ): Promise<RelayFailoverRuntimeConfig>;
   isPriceFirstAutomaticPool(channel: RelayChannel | undefined): boolean;
   filterChannelsByCacheHitRate(
     relayToken: RelayTokenAvailabilityInput,
@@ -40,22 +56,25 @@ export interface RelayAttemptPlannerHost {
 
 export interface BuildAttemptPlanParams {
   relayToken: RelayTokenAvailabilityInput;
+  routing?: RelayRoutingInputs;
 }
 
 export class RelayAttemptPlannerService {
   constructor(private readonly host: RelayAttemptPlannerHost) {}
 
   async build(params: BuildAttemptPlanParams): Promise<RelayAttemptPlan> {
-    const relayToken = params.relayToken;
-    const topLevelChannels = this.host.getTopLevelAttemptChannels(relayToken);
-    const resolvedChannels = await this.host.resolveActiveLeafCandidates(topLevelChannels, (pool, members, context) =>
-      this.host.orderPooledMemberChannels(pool, members, context),
+    const { relayToken, routing } = params;
+    const topLevelChannels = this.host.getTopLevelAttemptChannels(relayToken, routing?.graph);
+    const resolvedChannels = await this.host.resolveActiveLeafCandidates(
+      topLevelChannels,
+      (pool, members, context) => this.host.orderPooledMemberChannels(pool, members, context),
+      routing?.graph,
     );
     const channels = filterBlockedAutomaticPoolCandidates(
       resolvedChannels,
       relayToken.blockedAutomaticProxyPoolChannelIds,
     );
-    const tokenFailoverConfig = await this.host.getFailoverRuntimeConfig(relayToken);
+    const tokenFailoverConfig = await this.host.getFailoverRuntimeConfig(relayToken, routing?.poolPolicy);
     const cacheFilteredChannels = await this.host.filterChannelsByCacheHitRate(
       relayToken,
       channels,
@@ -68,7 +87,11 @@ export class RelayAttemptPlannerService {
       return {
         channels: cacheFilteredChannels,
         failoverConfig: {
-          ...(await this.host.getPoolFailoverRuntimeConfig(singleTopLevelChannel, channels.length)),
+          ...(await this.host.getPoolFailoverRuntimeConfig(
+            singleTopLevelChannel,
+            channels.length,
+            routing?.poolPolicy,
+          )),
           ...(tokenFailoverConfig.maxAcceptedChannelMultiplier == null
             ? {}
             : { maxAcceptedChannelMultiplier: tokenFailoverConfig.maxAcceptedChannelMultiplier }),
@@ -91,7 +114,11 @@ export class RelayAttemptPlannerService {
       };
     return {
       channels: cacheFilteredChannels,
-      failoverConfig: await this.host.getPoolFailoverRuntimeConfig(singleTopLevelChannel, channels.length),
+      failoverConfig: await this.host.getPoolFailoverRuntimeConfig(
+        singleTopLevelChannel,
+        channels.length,
+        routing?.poolPolicy,
+      ),
       allowStickyFailover: !this.host.isPriceFirstAutomaticPool(singleTopLevelChannel),
     };
   }

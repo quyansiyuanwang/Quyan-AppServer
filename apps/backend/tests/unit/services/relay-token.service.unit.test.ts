@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Request } from "express";
 import { RelayTokenService } from "../../../src/services/relay/relay-token.service";
 import { MANAGED_STATUS } from "../../../src/constant/status";
 import { ForbiddenError, NotFoundError } from "../../../src/util/errors";
@@ -14,6 +15,8 @@ describe("RelayTokenService", () => {
     findByIdWithRelations: vi.fn(),
     findById: vi.fn(),
     findByToken: vi.fn(),
+    findProxyIdentityByToken: vi.fn(),
+    loadProxyRouting: vi.fn(),
     isCredentialOccupied: vi.fn(),
     update: vi.fn(),
     updateStatus: vi.fn(),
@@ -147,6 +150,46 @@ describe("RelayTokenService", () => {
       expect(relayTokenRepository.findByToken).toHaveBeenCalledWith(token);
     },
   );
+
+  describe("proxy credential admission", () => {
+    const token = "sk-rlt-fixture-A9";
+    const request = { headers: {} } as Request;
+
+    it.each([
+      ["models", false],
+      ["forward", true],
+    ] as const)("loads quota windows only when forwarding (%s)", async (purpose, includeQuotaWindows) => {
+      const identity = createToken({ token });
+      const routed = { ...identity, proxyChannelIds: [identity.channelId] };
+      relayTokenRepository.findProxyIdentityByToken.mockResolvedValue(identity);
+      relayTokenRepository.loadProxyRouting.mockResolvedValue(routed);
+      await expect(service.validateProxyToken(token, request, purpose)).resolves.toBe(routed);
+      expect(relayTokenRepository.findProxyIdentityByToken).toHaveBeenCalledExactlyOnceWith(token);
+      expect(relayTokenRepository.loadProxyRouting).toHaveBeenCalledExactlyOnceWith(identity, includeQuotaWindows);
+      expect(relayTokenRepository.findByToken).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [null, "relayToken.invalid"],
+      [createToken({ status: MANAGED_STATUS.DISABLED }), "relayToken.invalid"],
+      [createToken({ expiresAt: new Date(0) }), "relayToken.expired"],
+      [createToken({ ipWhitelist: "192.0.2.10" }), "relayToken.ipNotAllowed"],
+    ])("does not load routing on rejected identity (%s)", async (identity, messageKey) => {
+      relayTokenRepository.findProxyIdentityByToken.mockResolvedValue(identity);
+      await expect(service.validateProxyToken(token, request, "forward", "192.0.2.11")).rejects.toMatchObject({
+        messageKey,
+      });
+      expect(relayTokenRepository.loadProxyRouting).not.toHaveBeenCalled();
+    });
+
+    it("returns only the entry identity for the existing composite snapshot path", async () => {
+      relayTokenRepository.findProxyIdentityByToken.mockResolvedValue(createToken({ routingMode: "composite" }));
+      const result = await service.validateProxyToken(token, request, "forward");
+      expect(result.routingMode).toBe("composite");
+      expect(result.proxyChannelIds).toBeUndefined();
+      expect(relayTokenRepository.loadProxyRouting).not.toHaveBeenCalled();
+    });
+  });
 
   it("does not persist or project an update when channel preparation fails", async () => {
     const token = createToken({ routingMode: "ordered" });

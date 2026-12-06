@@ -16,7 +16,7 @@ export interface RelayChannelAttemptParams {
 }
 
 export interface RelayChannelAttemptHost {
-  stream: Omit<RelayStreamForwarderHost, "forwardStreamRequest">;
+  stream?: Omit<RelayStreamForwarderHost, "forwardStreamRequest">;
   image: RelayImageForwarderHost;
 }
 
@@ -31,7 +31,7 @@ export class RelayChannelAttemptService {
 
   execute(params: RelayChannelAttemptParams, host: RelayChannelAttemptHost): Promise<RelayAttemptExecutionResult> {
     if (params.kind === "stream") {
-      if (!params.stream) throw new Error("stream attempt params are required");
+      if (!params.stream || !host.stream) throw new Error("stream attempt params and host are required");
       return this.streamForwarder.forward(params.stream, host.stream);
     }
     if (!params.image) throw new Error("image attempt params are required");

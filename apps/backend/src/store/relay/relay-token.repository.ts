@@ -9,6 +9,8 @@ import type {
   RelayFailoverConfigInput,
   RelayTokenChannelConfigInput,
   RelayTokenCreateInput,
+  RelayExecutionToken,
+  RelayProxyTokenIdentity,
   RelayTokenPageResult,
   RelayTokenQuotaWindowInput,
   RelayTokenStore,
@@ -152,6 +154,49 @@ export class RelayTokenRepository implements RelayTokenStore {
       include: relayTokenInclude,
     });
     return findUniquePlaintextCredential(rows, values, (row) => [row.token, row.legacyToken]);
+  }
+
+  async findProxyIdentityByToken(token: string): Promise<RelayProxyTokenIdentity | null> {
+    const values = plaintextCredentialValues(token, "relayToken");
+    if (!values.length) return null;
+    const rows = await prisma.relayToken.findMany({
+      where: relayCredentialWhere(values),
+      include: { user: { select: { username: true } } },
+    });
+    return findUniquePlaintextCredential(rows, values, (row) => [row.token, row.legacyToken]);
+  }
+
+  async loadProxyRouting(token: RelayProxyTokenIdentity, includeQuotaWindows: boolean): Promise<RelayExecutionToken> {
+    const relayTokenId = token.id;
+    const [bindings, failoverConfig, quotaWindows] = await Promise.all([
+      token.routingMode === "automatic-pool"
+        ? []
+        : prisma.relayTokenChannelConfig.findMany({
+            where: { relayTokenId },
+            select: { channelId: true },
+            orderBy: { priority: "asc" },
+          }),
+      prisma.relayTokenFailoverConfig.findUnique({ where: { relayTokenId } }),
+      includeQuotaWindows
+        ? prisma.relayTokenQuotaWindow.findMany({
+            where: { relayTokenId },
+            orderBy: [{ quotaWindowHours: "asc" }, { createTime: "asc" }],
+          })
+        : [],
+    ]);
+    const singleChannelId =
+      token.routingMode === "automatic-pool" ? token.automaticProxyPoolChannelId : token.channelId;
+    return {
+      ...token,
+      failoverConfig,
+      quotaWindows,
+      // Existing explicit bindings suppress the single-channel fallback, even if none are eligible.
+      proxyChannelIds: bindings.length
+        ? bindings.map((row) => row.channelId)
+        : singleChannelId
+          ? [singleChannelId]
+          : [],
+    };
   }
 
   async findById(id: string): Promise<RelayToken | null> {
