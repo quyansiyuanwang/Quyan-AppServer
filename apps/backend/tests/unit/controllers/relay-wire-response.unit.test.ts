@@ -4,7 +4,7 @@ import { EventEmitter } from "node:events";
 describe("relay raw JSON response", () => {
   it("sends unchanged wire bytes and attaches the parsed body for bounded audit", async () => {
     const controller = new RelayProxyController() as any;
-    controller.relayTokenService = { validateToken: vi.fn(async () => ({ userId: "u", id: "t" })) };
+    controller.relayTokenService = { validateProxyToken: vi.fn(async () => ({ userId: "u", id: "t" })) };
     const raw = Buffer.from('{ "usage":{"prompt_tokens":1}, "text":"中文" }');
     const parsed = JSON.parse(raw.toString());
     controller.relayProxyService = {

@@ -93,6 +93,8 @@ import type {
   RelayTokenTransactionClient,
   RelayTokenUsageSummaryTarget,
   RelayTokenWithRelations,
+  RelayExecutionToken,
+  RelayProxyTokenIdentity,
 } from "@/store/relay/relay-token.store";
 import { RelayProxyService } from "@/services/relay/relay-proxy.service";
 import { BalanceRepository } from "@/store/billing/balance.repository";
@@ -843,9 +845,37 @@ export class RelayTokenService {
   }
 
   async validateToken(token: string, request?: Request, trustedClientIp?: string) {
+    this.assertRelayCredentialFormat(token);
+    const relayToken = await this.relayTokenRepo.findByToken(token);
+    this.assertRelayTokenAccess(relayToken, request, trustedClientIp);
+    return relayToken;
+  }
+
+  async validateProxyToken(
+    token: string,
+    request: Request,
+    purpose: "models" | "forward",
+    trustedClientIp?: string,
+  ): Promise<RelayExecutionToken> {
+    this.assertRelayCredentialFormat(token);
+    const relayToken = await this.relayTokenRepo.findProxyIdentityByToken(token);
+    this.assertRelayTokenAccess(relayToken, request, trustedClientIp);
+    // Composite discovery and execution read their own authoritative tree snapshot.
+    return relayToken.routingMode === "composite"
+      ? { ...relayToken, failoverConfig: null, quotaWindows: [] }
+      : this.relayTokenRepo.loadProxyRouting(relayToken, purpose === "forward");
+  }
+
+  private assertRelayCredentialFormat(token: string): void {
     if (!isValidCredential(token, "relayToken"))
       throw new NotFoundError("Invalid relay token", undefined, { messageKey: "relayToken.invalid" });
-    const relayToken = await this.relayTokenRepo.findByToken(token);
+  }
+
+  private assertRelayTokenAccess<T extends RelayProxyTokenIdentity>(
+    relayToken: T | null,
+    request?: Request,
+    trustedClientIp?: string,
+  ): asserts relayToken is T {
     if (relayToken && getAIRequestLogContext(request?.res))
       setAIRequestLogContext(request?.res, {
         userId: relayToken.userId,
@@ -875,7 +905,6 @@ export class RelayTokenService {
 
     if (getAIRequestLogContext(request?.res))
       setAIRequestLogContext(request?.res, { authenticationState: "authenticated" });
-    return relayToken;
   }
 
   async listTokens(

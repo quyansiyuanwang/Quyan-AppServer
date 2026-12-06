@@ -65,7 +65,7 @@ import http from "http";
 import { ProxyAgent } from "proxy-agent";
 import { Readable } from "stream";
 import { RelayTokenRepository, RelayTokenWithChannel } from "@/store/relay/relay-token.repository";
-import type { RelayTokenWithRelations } from "@/store/relay/relay-token.store";
+import type { RelayExecutionToken, RelayTokenWithRelations } from "@/store/relay/relay-token.store";
 
 // HTTP Agent configuration for connection pooling and keep-alive
 // Reduced limits for low-spec servers (2v2g) to prevent resource exhaustion
@@ -113,6 +113,7 @@ import { ModelPricingService } from "./model-pricing.service";
 import {
   RelayPoolResolverService,
   type RelayPoolMemberGraph,
+  type RelayRoutingGraph,
   type RelayPoolMemberOrderContext,
   type RelayResolvedChannelCandidate,
 } from "./relay-pool-resolver.service";
@@ -162,7 +163,7 @@ import {
 import { RelayChannelHealthService } from "./relay-channel-health.service";
 import { RelayChannelProbeLockService } from "./relay-channel-probe-lock.service";
 import { RelayChannelService } from "./relay-channel.service";
-import { ConfigService } from "@/services/system/config.service";
+import { ConfigService, type AutoProxyPoolConfig } from "@/services/system/config.service";
 import {
   convertRelayError,
   convertRelayRequest,
@@ -180,7 +181,7 @@ import { ContentSafetyService } from "@/services/system/content-safety.service";
 import type { RelayStreamForwarderHost } from "./relay-stream-forwarder.service";
 import type { RelayImageForwarderHost } from "./relay-image-forwarder.service";
 import { RelayConcurrencyService } from "./relay-concurrency.service";
-import { RelayAttemptPlannerService } from "./relay-attempt-planner.service";
+import { RelayAttemptPlannerService, type RelayRoutingInputs } from "./relay-attempt-planner.service";
 import { getRelayCacheHitRateSince } from "./utils/relay-cache-hit-rate.util";
 import type {
   ImageForwardResult,
@@ -259,7 +260,7 @@ interface RelayCapacityPolicyContextMap {
     userId: string;
     isImageRequest: boolean;
     isStreamRequest: boolean;
-    relayConfig: Awaited<ReturnType<RelayConfigService["getRelayConfig"]>>;
+    relayConfig: Awaited<ReturnType<RelayConfigService["getRelayRuntimeConfig"]>>;
   };
 }
 
@@ -303,12 +304,13 @@ export class RelayProxyService {
   ) {
     this.relayConcurrencyService = relayConcurrencyService;
     this.relayAttemptPlanner = new RelayAttemptPlannerService({
-      getTopLevelAttemptChannels: (token) => this.getTopLevelAttemptChannels(token),
-      resolveActiveLeafCandidates: (channels, orderMembers) =>
-        this.relayPoolResolver.resolveActiveLeafCandidates(channels, orderMembers),
+      getTopLevelAttemptChannels: (token, graph) => this.getTopLevelAttemptChannels(token, graph),
+      resolveActiveLeafCandidates: (channels, orderMembers, graph) =>
+        this.relayPoolResolver.resolveActiveLeafCandidates(channels, orderMembers, graph),
       orderPooledMemberChannels: (pool, members, context) => this.orderPooledMemberChannels(pool, members, context),
-      getFailoverRuntimeConfig: (token) => this.getFailoverRuntimeConfig(token),
-      getPoolFailoverRuntimeConfig: (channel, poolSize) => this.getPoolFailoverRuntimeConfig(channel, poolSize),
+      getFailoverRuntimeConfig: (token, policy) => this.getFailoverRuntimeConfig(token, policy),
+      getPoolFailoverRuntimeConfig: (channel, poolSize, policy) =>
+        this.getPoolFailoverRuntimeConfig(channel, poolSize, policy),
       isPriceFirstAutomaticPool: (channel) =>
         Boolean(
           channel?.channelType === "automatic-proxy-pool" &&
@@ -325,8 +327,11 @@ export class RelayProxyService {
     return RelayProxyService.instance;
   }
 
-  private async createStreamForwarderHost(req?: any): Promise<Omit<RelayStreamForwarderHost, "forwardStreamRequest">> {
-    const relayConfig = await this.relayConfigService.getRelayConfig();
+  private async createStreamForwarderHost(
+    req?: any,
+    relayConfig?: RelayStreamForwardParams["relayConfig"],
+  ): Promise<Omit<RelayStreamForwarderHost, "forwardStreamRequest">> {
+    relayConfig ??= await this.relayConfigService.getRelayConfig();
     return {
       contentSafetyService: compositeSafetyService(this.contentSafetyService, getCompositeContext(req)),
       relayProxyRepository: this.relayProxyRepository,
@@ -556,7 +561,7 @@ export class RelayProxyService {
   }
 
   private async logRelayBusinessOperation(params: {
-    relayToken: RelayTokenWithChannel;
+    relayToken: Pick<RelayToken, "id" | "userId">;
     req: any;
     requestFormat: RelayRequestFormat;
     selectedModelName: string;
@@ -851,7 +856,7 @@ export class RelayProxyService {
     return consumed >= Math.floor(limit);
   }
 
-  private async assertRelayTokenQuotaAvailable(relayToken: RelayTokenWithChannel): Promise<void> {
+  private async assertRelayTokenQuotaAvailable(relayToken: RelayExecutionToken): Promise<void> {
     const lifetimeQuotaLimit = relayToken.quotaLimit == null ? null : Number(relayToken.quotaLimit);
     const usedQuota = Number(relayToken.usedQuota || 0);
 
@@ -912,8 +917,11 @@ export class RelayProxyService {
       requestFormat as RelayConvertibleRequestFormat,
     );
     const upstreamFormat = transform?.targetFormat ?? requestFormat;
-    const modelPricing = await this.modelPricingService.getModelPricing();
-    const attemptPlan = await this.buildAttemptPlan(relayToken);
+    const [modelPricing, routing] = await Promise.all([
+      this.modelPricingService.getModelPricing(),
+      relayToken.proxyChannelIds ? this.preloadProxyRouting() : undefined,
+    ]);
+    const attemptPlan = await this.buildAttemptPlan(relayToken, routing);
     const eligibleChannels = attemptPlan.channels
       .map((candidate) => ({ ...candidate.resolvedChannel, routingChannelIds: candidate.routingChannelIds }))
       .filter((channel) => supportsRelayRequestFormat(channel.allowedFormats, upstreamFormat));
@@ -1704,8 +1712,11 @@ export class RelayProxyService {
     return routingConfig ?? null;
   }
 
-  private async getFailoverRuntimeConfig(relayToken: RelayTokenAvailabilityInput): Promise<RelayFailoverRuntimeConfig> {
-    const autoProxyPoolConfig = await this.configService.getAutoProxyPoolConfig();
+  private async getFailoverRuntimeConfig(
+    relayToken: RelayTokenAvailabilityInput,
+    autoProxyPoolConfig?: AutoProxyPoolConfig,
+  ): Promise<RelayFailoverRuntimeConfig> {
+    autoProxyPoolConfig ??= await this.configService.getAutoProxyPoolConfig();
     const retryStatusCodes = normalizeRetryStatusRules(
       Array.isArray(relayToken.failoverConfig?.retryStatusCodes) ? relayToken.failoverConfig.retryStatusCodes : [],
     );
@@ -1841,7 +1852,19 @@ export class RelayProxyService {
     return ordered;
   }
 
-  private getTopLevelAttemptChannels(relayToken: RelayTokenAvailabilityInput): RelayChannelWithPool[] {
+  private getTopLevelAttemptChannels(
+    relayToken: RelayTokenAvailabilityInput,
+    graph?: RelayRoutingGraph,
+  ): RelayChannel[] {
+    if (graph && relayToken.proxyChannelIds) {
+      return [...new Set(relayToken.proxyChannelIds)].flatMap((id) => {
+        const channel = graph.get(id);
+        return channel &&
+          (relayToken.routingMode === "automatic-pool" || channel.channelType !== "automatic-proxy-pool")
+          ? [channel]
+          : [];
+      });
+    }
     if (relayToken.routingMode === "automatic-pool") {
       const channel = relayToken.automaticProxyPoolChannel;
       return channel?.status === RELAY_CHANNEL_STATUS.ENABLED && channel.providerServiceEnabled !== false
@@ -1962,8 +1985,9 @@ export class RelayProxyService {
   private async getPoolFailoverRuntimeConfig(
     channel: RelayChannel,
     poolSize: number,
+    autoProxyPoolConfig?: AutoProxyPoolConfig,
   ): Promise<RelayFailoverRuntimeConfig> {
-    const autoProxyPoolConfig = await this.configService.getAutoProxyPoolConfig();
+    autoProxyPoolConfig ??= await this.configService.getAutoProxyPoolConfig();
     const routingConfig = this.getChannelRoutingConfig(channel);
     const configuredRetryStatusCodes = Array.isArray(routingConfig?.retryStatusCodes)
       ? routingConfig.retryStatusCodes
@@ -1996,8 +2020,19 @@ export class RelayProxyService {
     };
   }
 
-  private async buildAttemptPlan(relayToken: RelayTokenAvailabilityInput): Promise<RelayAttemptPlan> {
-    return this.relayAttemptPlanner.build({ relayToken });
+  private async preloadProxyRouting(): Promise<RelayRoutingInputs> {
+    const [graph, poolPolicy] = await Promise.all([
+      this.relayPoolResolver.preloadActiveRoutingGraph(),
+      this.configService.getAutoProxyPoolConfig(),
+    ]);
+    return { graph, poolPolicy };
+  }
+
+  private async buildAttemptPlan(
+    relayToken: RelayTokenAvailabilityInput,
+    routing?: RelayRoutingInputs,
+  ): Promise<RelayAttemptPlan> {
+    return this.relayAttemptPlanner.build({ relayToken, routing });
   }
 
   private async buildAttemptPlanLegacy(relayToken: RelayTokenAvailabilityInput): Promise<RelayAttemptPlan> {
@@ -2170,7 +2205,7 @@ export class RelayProxyService {
   }
 
   private async prioritizeStickyPreferredChannel(params: {
-    relayToken: RelayTokenWithChannel;
+    relayToken: Pick<RelayToken, "id">;
     channels: RelayResolvedChannelCandidate[];
     requestFormat: RelayRequestFormat;
     requestedModel: string;
@@ -2637,12 +2672,12 @@ export class RelayProxyService {
         kind: "image",
         image: params,
       },
-      { stream: await this.createStreamForwarderHost(params.req), image: this.createImageForwarderHost() },
+      { image: this.createImageForwarderHost() },
     );
   }
 
   async forwardRequest(
-    relayToken: RelayTokenWithChannel,
+    relayToken: RelayExecutionToken,
     req: any,
     res?: any,
   ): Promise<{ status: number; headers: any; data: any; rawBody?: Buffer; rawPayload?: RelayPayload }> {
@@ -2829,7 +2864,7 @@ export class RelayProxyService {
     return [...new Set((await this.getCompositeCatalog(id, format)).map((item) => item.model))].sort();
   }
 
-  private async forwardCompositeRequest(entry: RelayTokenWithRelations, req: any, res?: any) {
+  private async forwardCompositeRequest(entry: Pick<RelayToken, "id">, req: any, res?: any) {
     await materializeRelayRequest(req);
     const snapshot = await this.relayTokenRepo.loadCompositionSnapshot(entry.id);
     const root = snapshot.get(entry.id);
@@ -3040,7 +3075,7 @@ export class RelayProxyService {
   }
 
   private forwardRequestInternal(
-    relayToken: RelayTokenWithChannel,
+    relayToken: RelayExecutionToken,
     req: any,
     res?: any,
   ): Promise<{ status: number; headers: any; data: any; rawBody?: Buffer; rawPayload?: RelayPayload }> {
@@ -3048,7 +3083,7 @@ export class RelayProxyService {
   }
 
   private async forwardRequestScoped(
-    relayToken: RelayTokenWithChannel,
+    relayToken: RelayExecutionToken,
     req: any,
     res?: any,
   ): Promise<{ status: number; headers: any; data: any; rawBody?: Buffer; rawPayload?: RelayPayload }> {
@@ -3068,8 +3103,19 @@ export class RelayProxyService {
         ? resolveRelayRequestFormatTransform(relayToken.requestFormatTransforms, clientRequestFormat)
         : undefined;
     const requestFormat = requestFormatTransform?.targetFormat ?? clientRequestFormat;
-    const systemRequestHeaderPolicy = await this.configService.getRelayRequestHeaderPolicy();
-    const relayConfig = await this.relayConfigService.getRelayConfig();
+    const [systemRequestHeaderPolicy, relayConfig, routing, catalog] = relayToken.proxyChannelIds
+      ? await Promise.all([
+          this.configService.getRelayRequestHeaderPolicy(),
+          this.relayConfigService.getRelayRuntimeConfig(),
+          this.preloadProxyRouting(),
+          this.modelPricingService.getModelPricing(),
+        ] as const)
+      : ([
+          await this.configService.getRelayRequestHeaderPolicy(),
+          await this.relayConfigService.getRelayConfig(),
+          undefined,
+          undefined,
+        ] as const);
     const resourceGuard = getAIResourceConfig().relay.resourceGuard;
     const requestedModel = this.extractRequestedModel(req, clientRequestFormat);
     if (!requestedModel)
@@ -3111,7 +3157,7 @@ export class RelayProxyService {
     const requestSizeMB = (requestSizeBytes / 1024 / 1024).toFixed(2);
     setAIRequestLogContext(req.res ?? res, { failureStage: "routing" });
     const isImageRequest = this.isImageRequest(req, clientRequestFormat);
-    const attemptPlan = await this.buildAttemptPlan(relayToken);
+    const attemptPlan = await this.buildAttemptPlan(relayToken, routing);
 
     // Log request details (especially important for image requests)
     logger.info("Relay request received", {
@@ -3128,7 +3174,7 @@ export class RelayProxyService {
       ip: req.ip || req.connection?.remoteAddress,
     });
 
-    const modelPricing = await this.modelPricingService.getModelPricing();
+    const modelPricing = catalog ?? (await this.modelPricingService.getModelPricing());
     const failoverConfig = attemptPlan.failoverConfig;
     const stickyFailbackCooldownMinutes = attemptPlan.allowStickyFailover ? failoverConfig.failbackCooldownMinutes : 0;
     const isStreamRequested = this.isStreamRequest(req.body, req);
@@ -3758,6 +3804,7 @@ export class RelayProxyService {
                   channelId: channel.id,
                   monthlyPassCoverageAt,
                   upstreamStreamTimeout: relayConfig.upstreamStreamTimeout,
+                  relayConfig,
                   allowRetryBeforeResponse:
                     Boolean(getCompositeContext(req)) || (hasNextChannel && failoverConfig.enabled),
                   retryStatusCodes: [
@@ -4865,7 +4912,10 @@ export class RelayProxyService {
         kind: "stream",
         stream: params,
       },
-      { stream: await this.createStreamForwarderHost(params.req), image: this.createImageForwarderHost() },
+      {
+        stream: await this.createStreamForwarderHost(params.req, params.relayConfig),
+        image: this.createImageForwarderHost(),
+      },
     );
   }
 

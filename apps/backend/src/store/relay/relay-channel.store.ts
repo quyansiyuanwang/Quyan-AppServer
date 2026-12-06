@@ -1,4 +1,4 @@
-import type { Prisma, RelayChannel } from "@prisma/client";
+import type { Prisma, RelayChannel, RelayChannelMember } from "@prisma/client";
 
 export type RelayChannelSelectionMetadata = Pick<
   RelayChannel,
@@ -43,10 +43,16 @@ export interface RelayChannelMemberInput {
   enabled?: boolean;
 }
 
+export interface ActiveRelayRoutingSources {
+  channels: RelayChannel[];
+  members: Array<Pick<RelayChannelMember, "relayChannelId" | "memberChannelId" | "priority" | "weight" | "enabled">>;
+}
+
 export interface RelayChannelQueryStore {
   findActiveByName(name: string): Promise<RelayChannel | null>;
   findVisibleByName(name: string): Promise<RelayChannel | null>;
   listActive(tx?: RelayChannelTransactionClient): Promise<RelayChannel[]>;
+  listActiveRoutingSources(): Promise<ActiveRelayRoutingSources>;
   listVisible(tx?: RelayChannelTransactionClient): Promise<RelayChannel[]>;
   findActiveById(id: string): Promise<RelayChannel | null>;
   findVisibleById(id: string): Promise<RelayChannel | null>;
