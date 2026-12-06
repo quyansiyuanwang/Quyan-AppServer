@@ -14,11 +14,17 @@ function git(cmd) {
   }
 }
 
-const commitHash = git("git rev-parse HEAD");
-const commitHashShort = git("git rev-parse --short HEAD");
-const branch = git("git rev-parse --abbrev-ref HEAD");
-const commitMessage = git("git log -1 --pretty=%s");
-const commitTime = git("git log -1 --pretty=%cI");
+// The Relay updater verifies the GitHub source archive against this full commit SHA.
+// This is build-time metadata only; production process variables cannot override it.
+const archiveSha = process.env.APPSERVER_BUILD_COMMIT_SHA;
+if (archiveSha !== undefined && !/^[0-9a-f]{40}$/.test(archiveSha)) {
+  throw new Error("APPSERVER_BUILD_COMMIT_SHA must be a full lowercase Git commit SHA");
+}
+const commitHash = archiveSha ?? git("git rev-parse HEAD");
+const commitHashShort = archiveSha?.slice(0, 7) ?? git("git rev-parse --short HEAD");
+const branch = archiveSha ? "unknown" : git("git rev-parse --abbrev-ref HEAD");
+const commitMessage = archiveSha ? "unknown" : git("git log -1 --pretty=%s");
+const commitTime = archiveSha ? "unknown" : git("git log -1 --pretty=%cI");
 const { version } = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
 const buildTime = new Date().toISOString();
 
