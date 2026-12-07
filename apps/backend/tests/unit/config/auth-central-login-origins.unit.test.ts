@@ -58,7 +58,6 @@ describe("central-login default origins", () => {
       AUTH_CENTER_JWT_PUBLIC_KEY: "test-public-key",
       PASSWORD_ENCRYPTION_PRIVATE_KEY: passwordEncryptionPrivateKey,
       PASSWORD_ENCRYPTION_PUBLIC_KEY: passwordEncryptionPublicKey,
-      ANDROID_APP_LINK_ORIGIN: "https://auth.md.qysyw.cn",
     } as EnvSnapshot;
     const runtime = buildRuntimeConfig(source);
     const auth = buildAuthConfig(source, runtime);
@@ -72,6 +71,36 @@ describe("central-login default origins", () => {
     expect(auth.social.frontendBaseUrl).toBe("https://auth.md.qysyw.cn");
     expect(auth.social.androidAppLinkOrigin).toBe("https://auth.md.qysyw.cn");
     expect(auth.authCenter.issuer).toBe("https://api.md.qysyw.cn/auth-center");
+  });
+
+  it("uses an explicit Android App Link origin without deriving it from the frontend", () => {
+    const source = {
+      NODE_ENV: "development",
+      PORT: "10001",
+      ROOT_DOMAIN: "qysyw.test",
+      JWT_ACCESS_SECRET: "test-access-secret",
+      JWT_REFRESH_SECRET: "test-refresh-secret",
+      FRONTEND_BASE_URL: "https://auth.qysyw.test",
+      ANDROID_APP_LINK_ORIGIN: "https://android-auth.qysyw.test",
+    } as EnvSnapshot;
+    const runtime = buildRuntimeConfig(source);
+    const auth = buildAuthConfig(source, runtime);
+
+    expect(auth.social.androidAppLinkOrigin).toBe("https://android-auth.qysyw.test");
+  });
+
+  it("rejects a relative frontend URL when deriving the Android App Link origin", () => {
+    const source = {
+      NODE_ENV: "development",
+      PORT: "10001",
+      ROOT_DOMAIN: "qysyw.test",
+      JWT_ACCESS_SECRET: "test-access-secret",
+      JWT_REFRESH_SECRET: "test-refresh-secret",
+      FRONTEND_BASE_URL: "/oauth",
+    } as EnvSnapshot;
+    const runtime = buildRuntimeConfig(source);
+
+    expect(() => buildAuthConfig(source, runtime)).toThrow("FRONTEND_BASE_URL must be an absolute URL");
   });
 
   it("expands additional trusted roots into exact origins", () => {
