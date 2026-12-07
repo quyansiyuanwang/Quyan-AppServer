@@ -186,11 +186,13 @@ function resolveAndroidAppLinkOrigin(source: EnvSnapshot, frontendBaseUrl: strin
   const configured = String(source.ANDROID_APP_LINK_ORIGIN || "").trim();
   if (configured) return configured;
   if (!frontendBaseUrl) return "";
+  let frontendUrl: URL;
   try {
-    return new URL(frontendBaseUrl).origin;
+    frontendUrl = new URL(frontendBaseUrl);
   } catch {
     throw new Error("FRONTEND_BASE_URL must be an absolute URL");
   }
+  return frontendUrl.protocol === "https:" ? frontendUrl.origin : "";
 }
 
 function buildSocialConfig(source: EnvSnapshot, runtime: { isProduction: boolean; rootDomain: string }) {

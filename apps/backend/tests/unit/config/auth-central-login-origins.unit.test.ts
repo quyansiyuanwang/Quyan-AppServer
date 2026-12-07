@@ -89,6 +89,21 @@ describe("central-login default origins", () => {
     expect(auth.social.androidAppLinkOrigin).toBe("https://android-auth.qysyw.test");
   });
 
+  it("does not derive an Android App Link origin from a local HTTP frontend", () => {
+    const source = {
+      NODE_ENV: "development",
+      PORT: "10001",
+      ROOT_DOMAIN: "qysyw.test",
+      JWT_ACCESS_SECRET: "test-access-secret",
+      JWT_REFRESH_SECRET: "test-refresh-secret",
+      FRONTEND_BASE_URL: "http://localhost:5173",
+    } as EnvSnapshot;
+    const runtime = buildRuntimeConfig(source);
+    const auth = buildAuthConfig(source, runtime);
+
+    expect(auth.social.androidAppLinkOrigin).toBe("");
+  });
+
   it("rejects a relative frontend URL when deriving the Android App Link origin", () => {
     const source = {
       NODE_ENV: "development",
