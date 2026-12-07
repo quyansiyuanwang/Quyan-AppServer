@@ -19,10 +19,13 @@ const connection = await mysql.createConnection({
 });
 
 try {
-  const [rows] = await connection.query("SHOW DATABASES LIKE ?", [`${baseName}__vitest_%`]);
+  const [rows] = await connection.query("SHOW DATABASES");
+  const prefix = `${baseName}__vitest_`.toLowerCase();
   for (const row of rows) {
     const name = row.Database;
-    if (typeof name === "string" && /^[A-Za-z0-9_]+$/u.test(name)) await connection.query(`DROP DATABASE \`${name}\``);
+    if (typeof name !== "string" || !name.toLowerCase().startsWith(prefix)) continue;
+    if (!/^[A-Za-z0-9_]+$/u.test(name)) continue;
+    await connection.query(`DROP DATABASE \`${name}\``);
   }
 } finally {
   await connection.end();

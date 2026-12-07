@@ -713,6 +713,7 @@ export class ConfigController extends Controller {
     await this.configService.setManagedConfiguration(
       {
         [CONFIG_KEYS.SOCIAL_AUTH.FRONTEND_BASE_URL]: body.frontendBaseUrl,
+        [CONFIG_KEYS.SOCIAL_AUTH.ANDROID_APP_LINK_ORIGIN]: body.androidAppLinkOrigin,
         [CONFIG_KEYS.SOCIAL_AUTH.QR_LOGIN_ENABLED]: String(body.qrLoginEnabled),
         [CONFIG_KEYS.SOCIAL_AUTH.STATE_TTL_SECONDS]: String(body.stateTtlSeconds),
         [CONFIG_KEYS.SOCIAL_AUTH.QR_LOGIN_TTL_SECONDS]: String(body.qrLoginTtlSeconds),

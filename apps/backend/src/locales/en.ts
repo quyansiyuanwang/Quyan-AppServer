@@ -201,6 +201,7 @@ const en = {
     invalidRedirectUri: "Invalid redirect_uri",
     pkceChallengeRequired: "PKCE code_challenge is required",
     pkceMethodRequiresChallenge: "code_challenge_method requires code_challenge",
+    pkceS256Required: "This client requires PKCE with the S256 method",
     invalidScope: "Invalid scope",
     clientIdExists: "OAuth client ID already exists",
     publicClientNoSecret: "{{client}} client does not use a client secret",

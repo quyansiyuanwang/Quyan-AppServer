@@ -1,5 +1,6 @@
 import { PrismaClient } from "@prisma/client";
-import { SYSTEM_OAUTH_CLIENTS } from "../../src/constant/system-oauth-clients";
+import { SYSTEM_OAUTH_CLIENTS, androidAppLinkRedirectUri } from "../../src/constant/system-oauth-clients";
+import { ConfigService } from "../../src/services/system/config.service";
 
 const prisma = new PrismaClient();
 
@@ -65,8 +66,42 @@ async function main() {
   console.log(`  - 状态: ${cliClient.reviewStatus}`);
   console.log(`  - 系统客户端: ${cliClient.isSystemClient}`);
 
-  // 未来可添加其他系统客户端
-  // Desktop, Mobile 等
+  const socialConfig = await ConfigService.getInstance().getSocialAuthConfig();
+  if (!socialConfig.androidAppLinkOrigin)
+    throw new Error("ANDROID_APP_LINK_ORIGIN is required before seeding the Android OAuth client");
+  const androidRedirectUri = androidAppLinkRedirectUri(socialConfig.androidAppLinkOrigin);
+  const androidClient = await prisma.oAuthClient.upsert({
+    where: { clientId: SYSTEM_OAUTH_CLIENTS.ANDROID.clientId },
+    update: {
+      clientType: "public",
+      grantTypes: [...SYSTEM_OAUTH_CLIENTS.ANDROID.grantTypes],
+      redirectUris: [androidRedirectUri],
+      reviewStatus: "approved",
+      isSystemClient: true,
+      scopes: [...SYSTEM_OAUTH_CLIENTS.ANDROID.scopes],
+    },
+    create: {
+      clientId: SYSTEM_OAUTH_CLIENTS.ANDROID.clientId,
+      name: SYSTEM_OAUTH_CLIENTS.ANDROID.name,
+      description: SYSTEM_OAUTH_CLIENTS.ANDROID.description,
+      clientType: "public",
+      clientSecretHash: null,
+      grantTypes: [...SYSTEM_OAUTH_CLIENTS.ANDROID.grantTypes],
+      redirectUris: [androidRedirectUri],
+      scopes: [...SYSTEM_OAUTH_CLIENTS.ANDROID.scopes],
+      isPkceRequired: true,
+      accessTokenLifetime: 3600,
+      refreshTokenLifetime: 604800,
+      reviewStatus: "approved",
+      isSystemClient: true,
+      userId: adminUser.id,
+      homepageUrl: null,
+      logoUrl: null,
+      policyUrl: null,
+      tosUrl: null,
+    },
+  });
+  console.log(`✓ ${androidClient.name} (${androidClient.clientId})`);
 
   console.log("\n===========================================");
   console.log("系统级 OAuth 客户端初始化完成！");

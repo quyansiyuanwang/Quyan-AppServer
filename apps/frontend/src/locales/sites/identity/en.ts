@@ -26,6 +26,8 @@ const en = {
     termsOfService: 'Terms of Service',
     deny: 'Deny',
     approve: 'Approve',
+    androidReturnHint:
+      'After approval, return to Quyan Android. If it does not open automatically, start sign-in again from the app.',
     invalidRequest: 'Invalid OAuth authorization request',
     loadFailed: 'Failed to load authorization request',
     submitFailed: 'Failed to submit authorization decision',
