@@ -25,6 +25,7 @@ export const stageKeys = {
   authentication: 'aiRequestLogs.stageAuthentication',
   request: 'aiRequestLogs.stageRequest',
   routing: 'aiRequestLogs.stageRouting',
+  capacity: 'aiRequestLogs.stageCapacity',
   upstream: 'aiRequestLogs.stageUpstream',
   'content-safety': 'aiRequestLogs.stageSafety',
   settlement: 'aiRequestLogs.stageSettlement',

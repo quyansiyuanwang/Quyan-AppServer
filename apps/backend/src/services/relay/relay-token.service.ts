@@ -220,6 +220,12 @@ const validateQuotaValue = (fieldName: string, value: number, unit: RelayTokenQu
 };
 
 export class RelayTokenService {
+  private static instance?: RelayTokenService;
+
+  public static getInstance(): RelayTokenService {
+    return (this.instance ??= new RelayTokenService());
+  }
+
   private static readonly DEFAULT_TOKEN_PAGE = 1;
   private static readonly DEFAULT_TOKEN_PAGE_SIZE = 20;
 
@@ -1820,9 +1826,14 @@ export class RelayTokenService {
     actorUserId: string,
     query: Omit<RelayRequestReadQuery, "page" | "pageSize"> & { page?: number; pageSize?: number },
     request?: TypedRequest,
+    defaultHours?: number,
   ): Promise<RelayRequestDiagnosticsPageDto> {
-    return PlatformRelayRequestReadIamService.getInstance().list(actorUserId, query, request, () =>
-      this.getRequestDiagnosticsLegacy(actorUserId, query),
+    return PlatformRelayRequestReadIamService.getInstance().list(
+      actorUserId,
+      query,
+      request,
+      (normalized) => this.getRequestDiagnosticsLegacy(actorUserId, normalized),
+      defaultHours,
     );
   }
   private async getRequestDiagnosticsLegacy(
@@ -1864,8 +1875,8 @@ export class RelayTokenService {
           method: usage.method,
           path: usage.path,
           totalTokens: usage.totalTokens,
-          timeToFirstByte: usage.timeToFirstByte || undefined,
-          totalOutputTime: usage.totalOutputTime || undefined,
+          timeToFirstByte: usage.timeToFirstByte ?? undefined,
+          totalOutputTime: usage.totalOutputTime ?? undefined,
           createTime: usage.createTime,
         })),
       })),
@@ -1876,16 +1887,30 @@ export class RelayTokenService {
     actorUserId: string,
     requestId: string,
     request?: TypedRequest,
+    relayTokenId?: string,
+    withChannels = true,
   ): Promise<RelayRequestRouteTraceDto> {
-    return PlatformRelayRequestReadIamService.getInstance().trace(actorUserId, requestId, request, () =>
-      this.getRequestRouteTraceLegacy(actorUserId, requestId),
+    return PlatformRelayRequestReadIamService.getInstance().trace(
+      actorUserId,
+      requestId,
+      request,
+      () => this.getRequestRouteTraceLegacy(actorUserId, requestId, relayTokenId, withChannels),
+      relayTokenId,
+      withChannels,
     );
   }
-  private async getRequestRouteTraceLegacy(actorUserId: string, requestId: string): Promise<RelayRequestRouteTraceDto> {
+  private async getRequestRouteTraceLegacy(
+    actorUserId: string,
+    requestId: string,
+    relayTokenId?: string,
+    withChannels = true,
+  ): Promise<RelayRequestRouteTraceDto> {
     await this.assertGlobalRelayOperatorPermission(actorUserId, Permission.RELAY_REQUEST_DIAGNOSTICS_READ);
-    await this.assertGlobalRelayOperatorPermission(actorUserId, Permission.RELAY_REQUEST_ROUTE_TRACE_READ);
-    await this.assertGlobalRelayOperatorPermission(actorUserId, Permission.RELAY_CHANNEL_POOL_METADATA_READ);
-    const trace = await this.relayUsageRepo.findRequestRouteTrace(requestId);
+    if (withChannels) {
+      await this.assertGlobalRelayOperatorPermission(actorUserId, Permission.RELAY_REQUEST_ROUTE_TRACE_READ);
+      await this.assertGlobalRelayOperatorPermission(actorUserId, Permission.RELAY_CHANNEL_POOL_METADATA_READ);
+    }
+    const trace = await this.relayUsageRepo.findRequestRouteTrace(requestId, relayTokenId, withChannels);
     if (!trace)
       throw new NotFoundError("Relay request diagnostics not found", undefined, {
         messageKey: "relayToken.diagnosticsNotFound",
@@ -1894,14 +1919,14 @@ export class RelayTokenService {
       requestId: trace.requestId,
       attempts: trace.relayUsages.map((usage) => ({
         id: usage.id,
-        executionChannelId: usage.executionChannelId || undefined,
-        executionChannelName: usage.executionChannelName,
+        executionChannelId: withChannels ? usage.executionChannelId || undefined : undefined,
+        executionChannelName: withChannels ? usage.executionChannelName : undefined,
         statusCode: usage.statusCode,
         method: usage.method,
         path: usage.path,
         totalTokens: usage.totalTokens,
-        timeToFirstByte: usage.timeToFirstByte || undefined,
-        totalOutputTime: usage.totalOutputTime || undefined,
+        timeToFirstByte: usage.timeToFirstByte ?? undefined,
+        totalOutputTime: usage.totalOutputTime ?? undefined,
         createTime: usage.createTime,
       })),
     };

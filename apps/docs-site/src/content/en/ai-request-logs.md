@@ -6,11 +6,11 @@ Use AI request logs to investigate relay inference identities, execution outcome
 
 - Sign in with `relay:ai_request_log:read`. With IAM enforcement, you also need reading eligibility from a platform global user group and actions on the relevant logs, as described below.
 - Viewing upstream attempts or searching attempt errors also requires `relay:request_diagnostics:read`. IAM enforcement adds a separate diagnostic action.
-- This page does not accept OAuth access tokens. Logs can contain prompts, tool arguments, model output, and business data. Grant access according to investigation needs and protect any copied content.
+- Operators with only `relay:request_diagnostics:read` can open **Routing and usage**, but cannot read AI log bodies. The AI log APIs do not accept OAuth access tokens. Logs can contain prompts, tool arguments, model output, and business data. Grant access according to investigation needs and protect any copied content.
 
 ## Find a request
 
-1. Open **AI request logs** and set the time range. The default is the 24 hours before the page opened. Shortcuts offer the last hour, 24 hours, 7 days, or 30 days; a custom range is also available.
+1. Open **AI request logs** and set the time range. The default is the last hour. Choose the last 24 hours or a custom historical window of at most 24 hours.
 2. Enter a request ID, user, token, or content keyword. Expand advanced filters to narrow the search.
 3. Select **Search**, or press Enter within the search form, to query from the first page.
 4. Open a matching record to inspect its request, response, and upstream attempts separately. The list defaults to 20 records per page, with 50 and 100 also available.
@@ -24,13 +24,20 @@ Filters combine: a record must satisfy every supplied condition. The main matchi
 | Format, HTTP status, outcome, streaming, failure stage, body omission reason | Matches the selected value; HTTP status must be an integer from 100 through 599                                                                                     |
 | Truncation                                                                   | Truncated means at least one body was truncated. Not truncated means neither body has a truncation flag; it does not guarantee that bodies were saved               |
 | Duration                                                                     | Nonnegative integer milliseconds; the minimum must not exceed the maximum                                                                                           |
-| Time                                                                         | The start must not be later than the end. Clearing the range removes the time restriction                                                                           |
+| Time                                                                         | The start must not be later than the end. Clearing the range restores the live last-hour filter.                                                                    |
 
-Editing or clearing a filter alone does not query. **Search** returns to page one. **Refresh** and pagination use the current form values; refresh retains the current page. Changing page size returns to page one. **Reset** clears other filters, sets a new last-24-hours range, and queries immediately.
+Changing filters does not run a query. **Search** and **Refresh** return to page one and, in live mode, use the current time as the end of the last-hour window. Pagination keeps the applied dates and filters fixed. Refresh does not change a historical range, and the page does not poll automatically. **Reset** clears other filters and restores the live last-hour window.
 
-Time ranges are fixed when the page opens or a shortcut is selected. There is no automatic polling, and **Refresh** does not advance the end time. Select the shortcut again and search to find the latest requests.
+Each query has a candidate budget. Keyword queries have a lower budget because they search saved bodies. If a query is too broad or times out, narrow the date range. An error is not an empty result.
 
 User and token identities come from server-side recognition, not user claims in request bodies. Unnamed tokens show their ID. Historical fields that were not captured remain **Not recorded** and are not backfilled.
+
+## Inspect execution channels and queue failures
+
+- Open **Routing and usage** in a request's details for each attempt's path, HTTP status, token usage, time to first byte, output time, and actual execution channel. Retries or failover may use several channels. A missing or restricted channel is not replaced with the token's default channel.
+- When the AI log is missing, use the **Routing and usage** view to find Relay records that are still retained. This does not restore deleted or archived AI logs. The old Request Diagnostics page redirects to this view.
+- **View concurrency and attempts** shows diagnostics for admission in the current backend process and the shared Redis Relay limit separately. The counts are observations made during the request, not current metrics. The details distinguish wait time, timeout budget, queue saturation, memory pressure, concurrency limits, Redis unavailability, and client cancellation. An unavailable count is shown as unknown. Historical logs are not backfilled.
+- Basic usage requires diagnostics access and the `quyan:relay:ListRequestDiagnostics` action. Execution channels also require `quyan:relay:GetRequestRouteTrace` and `quyan:relay:ReadChannelPoolMetadata` on the actual channels.
 
 ## Interpret the outcome
 
@@ -112,7 +119,7 @@ The list filters unauthorized records before calculating totals and pagination. 
 
 | Symptom                                                 | Suggested action                                                                                                                            |
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Latest request is missing                               | Reselect a time shortcut and search; check other filters and your authorized scope instead of only refreshing                               |
+| Latest request is missing                               | Use the live last-hour range and refresh; verify your other filters and access scope                                                        |
 | Query error followed by an empty list                   | A failed query request clears records and totals. Resolve the error and retry; this differs from a successful zero-result query             |
 | Invalid-filter error with old records still visible     | Check status code, duration, and time ordering, then search again. Old records do not represent the new conditions                          |
 | List works but bodies or attempts fail                  | Check metadata, content, search, and diagnostic permissions separately. Confirm the log remains in hot storage and retry the failed section |

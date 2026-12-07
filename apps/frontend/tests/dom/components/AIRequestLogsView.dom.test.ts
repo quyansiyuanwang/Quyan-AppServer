@@ -11,6 +11,8 @@ const {
   contentMock,
   searchMock,
   attemptsMock,
+  relayRecordMock,
+  relayRecordRouteTraceMock,
   canReadAttemptsMock,
 } = vi.hoisted(() => ({
   listMock: vi.fn(),
@@ -19,6 +21,8 @@ const {
   contentMock: vi.fn(),
   searchMock: vi.fn(),
   attemptsMock: vi.fn(),
+  relayRecordMock: vi.fn(),
+  relayRecordRouteTraceMock: vi.fn(),
   canReadAttemptsMock: vi.fn(),
   messageErrorMock: vi.fn(),
 }))
@@ -31,6 +35,8 @@ vi.mock('@/service/aiRequestLogService', () => ({
     content: contentMock,
     search: searchMock,
     attempts: attemptsMock,
+    relayRecord: relayRecordMock,
+    relayRecordRouteTrace: relayRecordRouteTraceMock,
   },
 }))
 
@@ -51,7 +57,7 @@ vi.mock('@element-plus/icons-vue', () => ({
   Search: defineComponent({ name: 'SearchIcon', template: '<span />' }),
 }))
 
-import AIRequestLogsView from '@/views/relay/AIRequestLogsView.vue'
+import AIRequestLogsView from '@/views/relay/ai-request-logs/AIRequestLogList.vue'
 import AIRequestLogDetail from '@/views/relay/ai-request-logs/AIRequestLogDetail.vue'
 import AIRequestLogReader from '@/views/relay/ai-request-logs/AIRequestLogReader.vue'
 
@@ -194,6 +200,8 @@ describe('AIRequestLogsView', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     canReadAttemptsMock.mockReturnValue(false)
+    relayRecordMock.mockResolvedValue({ attempts: [] })
+    relayRecordRouteTraceMock.mockResolvedValue({ attempts: [] })
     listMock.mockResolvedValue({ items: [row], total: 1, page: 1, pageSize: 20 })
     metadataMock.mockResolvedValue({ ...row, availableSides: ['request', 'response'] })
     contentMock.mockResolvedValue(pageResult([messageItem]))
@@ -213,6 +221,65 @@ describe('AIRequestLogsView', () => {
       truncated: false,
     })
   })
+  it('uses the rolling last hour for search/refresh, but preserves the applied range when paging', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-07T10:00:00Z'))
+    const wrapper = mountView()
+    try {
+      await flushPromises()
+      expect(listMock.mock.calls[0]?.[0]).toMatchObject({
+        page: 1,
+        startDate: '2026-12-07T09:00:00.000Z',
+        endDate: '2026-12-07T10:00:00.000Z',
+      })
+      vi.setSystemTime(new Date('2026-12-07T10:15:00Z'))
+      wrapper.findComponent(ElPaginationStub).vm.$emit('current-change', 2)
+      await flushPromises()
+      expect(listMock.mock.calls[1]?.[0]).toMatchObject({
+        page: 2,
+        startDate: '2026-12-07T09:00:00.000Z',
+        endDate: '2026-12-07T10:00:00.000Z',
+      })
+      await wrapper.find('form').trigger('submit')
+      expect(listMock.mock.calls[2]?.[0]).toMatchObject({
+        page: 1,
+        startDate: '2026-12-07T09:15:00.000Z',
+        endDate: '2026-12-07T10:15:00.000Z',
+      })
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it('loads actual channel only when opening a request detail with trace permissions', async () => {
+    canReadAttemptsMock.mockReturnValue(true)
+    const attempt = {
+      id: 'usage-1',
+      totalTokens: 10,
+      timeToFirstByte: 123,
+      method: 'POST',
+      path: '/v1/messages',
+      statusCode: 200,
+      createTime: row.createTime,
+    }
+    relayRecordMock.mockResolvedValue({ attempts: [attempt] })
+    relayRecordRouteTraceMock.mockResolvedValue({
+      attempts: [{ ...attempt, executionChannelName: 'actual fixture route' }],
+    })
+    const wrapper = mountView()
+    await flushPromises()
+    expect(relayRecordRouteTraceMock).not.toHaveBeenCalled()
+    await (wrapper.vm as any).openDetail(row)
+    await flushPromises()
+    expect(relayRecordRouteTraceMock).toHaveBeenCalledWith(
+      { relayTokenId: 'token-1', requestId: 'relay-request-1' },
+      expect.any(AbortSignal),
+    )
+    expect(wrapper.text()).toContain('actual fixture route')
+    wrapper.unmount()
+  })
+
   it('loads only metadata and the first parsed request segment, never the legacy full detail', async () => {
     const wrapper = mountView()
     await flushPromises()
@@ -438,12 +505,14 @@ describe('AIRequestLogsView', () => {
     const vm = wrapper.vm as any
     vm.filters.minDurationMs = '100'
     vm.filters.maxDurationMs = '20'
-    await vm.load()
+    await wrapper.find('form').trigger('submit')
     expect(listMock).toHaveBeenCalledTimes(1)
     vm.filters.maxDurationMs = '200'
     vm.filters.user = 'alice'
-    vm.page = 2
-    await vm.load()
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    wrapper.findComponent(ElPaginationStub).vm.$emit('current-change', 2)
+    await flushPromises()
     expect(listMock.mock.calls.at(-1)?.[0]).toMatchObject({
       page: 2,
       user: 'alice',

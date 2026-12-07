@@ -1,3 +1,5 @@
+import type { AIRequestLogCapacitySnapshotDto } from "@/api/dto/relay/ai-request-log.dto";
+import type { AIRequestLogCapacityResult } from "@/constant/ai-request-log";
 import {
   AIResourceConfigService,
   getCurrentAIResourceConfig,
@@ -139,24 +141,52 @@ export class AIResourceService {
     this.active++;
     return new AIResourceLease(this);
   }
-  async acquire(signal?: AbortSignal): Promise<AIResourceLease> {
-    if (signal?.aborted) throw aiAbortError();
+  async acquire(
+    signal?: AbortSignal,
+    observe?: (snapshot: AIRequestLogCapacitySnapshotDto) => void,
+  ): Promise<AIResourceLease> {
+    const report = (result: AIRequestLogCapacityResult, waitMs = 0, timeoutMs = this.config.queueTimeoutMs) =>
+      observe?.({
+        scope: "process",
+        result,
+        active: this.active,
+        limit: this.config.maxActiveRequests,
+        waitMs,
+        timeoutMs,
+        queued: this.waiters.length,
+        queueLimit: this.config.maxQueuedRequests,
+        memoryPressure: this.pressured,
+      });
+    if (signal?.aborted) {
+      report("aborted");
+      throw aiAbortError();
+    }
     const lease = this.tryAcquire();
-    if (lease) return lease;
+    if (lease) {
+      report("admitted");
+      return lease;
+    }
     // Memory pressure pauses execution, but unread requests can wait within the same bounded queue.
-    if (this.waiters.length >= this.config.maxQueuedRequests) throw this.capacityError("queue_full");
+    if (this.waiters.length >= this.config.maxQueuedRequests) {
+      report("queue-full");
+      throw this.capacityError("queue_full");
+    }
     return new Promise((resolve, reject) => {
       let done = false;
-      const finish = (error: Error) => {
+      const queuedAt = performance.now();
+      const timeoutMs = this.config.queueTimeoutMs;
+      const waited = () => Math.round(performance.now() - queuedAt);
+      const finish = (error: Error, reason: "aborted" | "queue-timeout" = "aborted") => {
         if (done) return;
         done = true;
         const index = this.waiters.indexOf(waiter);
         if (index >= 0) this.waiters.splice(index, 1);
         waiter.cleanup();
+        report(reason, waited(), timeoutMs);
         reject(error);
       };
-      const abort = () => finish(aiAbortError());
-      const timer = setTimeout(() => finish(this.capacityError("queue_timeout")), this.config.queueTimeoutMs);
+      const abort = () => finish(aiAbortError(), "aborted");
+      const timer = setTimeout(() => finish(this.capacityError("queue_timeout"), "queue-timeout"), timeoutMs);
       const waiter: Waiter = {
         start: Date.now(),
         reject: finish,
@@ -164,6 +194,7 @@ export class AIResourceService {
           if (!done) {
             done = true;
             waiter.cleanup();
+            report("admitted", waited(), timeoutMs);
             resolve(value);
           }
         },

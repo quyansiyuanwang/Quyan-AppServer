@@ -1,3 +1,4 @@
+import { getAIRequestLogContext, recordAIRequestCapacity } from "@/util/ai-request-log-context";
 import type { Request, Response, NextFunction } from "express";
 import { ApiRoutePath } from "@/build/route-paths";
 import { AI_REQUEST_LOG_PREFIX } from "@/constant/ai-request-log";
@@ -55,7 +56,12 @@ export function aiResourceGuard(req: Request, res: Response, next: NextFunction)
   res.once("close", close);
   res.once("finish", cleanup);
   const child = service.consumeHop(ticket, req.path, String(req.headers.authorization || ""));
-  const acquired = child ? Promise.resolve(child.lease) : service.acquire(controller.signal);
+  const acquired = child
+    ? Promise.resolve(child.lease)
+    : service.acquire(
+        controller.signal,
+        getAIRequestLogContext(res) ? (snapshot) => recordAIRequestCapacity(res, snapshot) : undefined,
+      );
   acquired
     .then((value) => {
       lease = value;

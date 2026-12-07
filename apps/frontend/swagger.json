@@ -19579,6 +19579,7 @@
 				"tags": [
 					"Relay"
 				],
+				"deprecated": true,
 				"security": [
 					{
 						"jwt": [
@@ -19691,6 +19692,7 @@
 				"tags": [
 					"Relay"
 				],
+				"deprecated": true,
 				"security": [
 					{
 						"jwt": [
@@ -23789,6 +23791,188 @@
 					"purpose": "stepup",
 					"method": "code"
 				}
+			}
+		},
+		"/v1/relay/ai-request-logs/relay-records": {
+			"get": {
+				"operationId": "AIRequestLogControllerRelayRecords",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/RelayRequestDiagnosticsPageDto"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Relay AI Request Logs"
+				],
+				"security": [
+					{
+						"jwt": [
+							"relay:usage:read"
+						]
+					}
+				],
+				"parameters": [
+					{
+						"in": "query",
+						"name": "page",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "pageSize",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "requestId",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "query",
+						"name": "keyword",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "query",
+						"name": "outcome",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"enum": [
+								"success",
+								"client-error",
+								"server-error"
+							]
+						}
+					},
+					{
+						"in": "query",
+						"name": "startDate",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "query",
+						"name": "endDate",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			}
+		},
+		"/v1/relay/ai-request-logs/relay-records/{relayTokenId}/{requestId}": {
+			"get": {
+				"operationId": "AIRequestLogControllerRelayRecord",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/RelayRequestRouteTraceDto"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Relay AI Request Logs"
+				],
+				"security": [
+					{
+						"jwt": [
+							"relay:usage:read"
+						]
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "relayTokenId",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "path",
+						"name": "requestId",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			}
+		},
+		"/v1/relay/ai-request-logs/relay-records/{relayTokenId}/{requestId}/route-trace": {
+			"get": {
+				"operationId": "AIRequestLogControllerRelayRecordRouteTrace",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/RelayRequestRouteTraceDto"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Relay AI Request Logs"
+				],
+				"security": [
+					{
+						"jwt": [
+							"relay:usage:read"
+						]
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "relayTokenId",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "path",
+						"name": "requestId",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
 			}
 		},
 		"/v1/relay/ai-request-logs": {
@@ -63265,6 +63449,7 @@
 					"request",
 					"authentication",
 					"routing",
+					"capacity",
 					"upstream",
 					"content-safety",
 					"settlement",
@@ -63815,6 +64000,85 @@
 				"type": "object",
 				"additionalProperties": false
 			},
+			"AIRequestLogCapacityScope": {
+				"type": "string",
+				"enum": [
+					"process",
+					"relay-user",
+					"relay-images"
+				]
+			},
+			"AIRequestLogCapacityResult": {
+				"type": "string",
+				"enum": [
+					"aborted",
+					"admitted",
+					"queue-full",
+					"queue-timeout",
+					"limit-exceeded",
+					"backend-unavailable"
+				]
+			},
+			"AIRequestLogCapacitySnapshotDto": {
+				"properties": {
+					"scope": {
+						"$ref": "#/components/schemas/AIRequestLogCapacityScope"
+					},
+					"result": {
+						"$ref": "#/components/schemas/AIRequestLogCapacityResult"
+					},
+					"active": {
+						"type": "number",
+						"format": "double",
+						"nullable": true
+					},
+					"limit": {
+						"type": "number",
+						"format": "double"
+					},
+					"waitMs": {
+						"type": "number",
+						"format": "double"
+					},
+					"timeoutMs": {
+						"type": "number",
+						"format": "double"
+					},
+					"queued": {
+						"type": "number",
+						"format": "double"
+					},
+					"queueLimit": {
+						"type": "number",
+						"format": "double"
+					},
+					"memoryPressure": {
+						"type": "boolean"
+					}
+				},
+				"required": [
+					"scope",
+					"result",
+					"active",
+					"limit",
+					"waitMs",
+					"timeoutMs"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"AIRequestLogCapacityDiagnosticsDto": {
+				"properties": {
+					"admission": {
+						"$ref": "#/components/schemas/AIRequestLogCapacitySnapshotDto"
+					},
+					"relay": {
+						"$ref": "#/components/schemas/AIRequestLogCapacitySnapshotDto"
+					}
+				},
+				"type": "object",
+				"additionalProperties": false
+			},
 			"AIRequestLogAttemptDto": {
 				"properties": {
 					"sequence": {
@@ -63859,6 +64123,9 @@
 			},
 			"AIRequestLogAttemptsPageDto": {
 				"properties": {
+					"capacityDiagnostics": {
+						"$ref": "#/components/schemas/AIRequestLogCapacityDiagnosticsDto"
+					},
 					"items": {
 						"items": {
 							"$ref": "#/components/schemas/AIRequestLogAttemptDto"

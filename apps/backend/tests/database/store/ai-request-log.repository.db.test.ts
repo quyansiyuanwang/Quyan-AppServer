@@ -80,6 +80,12 @@ describe("AI request log paged database queries", () => {
     ).toBe(1);
     expect((await query("failure", { outcome: "success" })).total).toBe(0);
   });
+  it("does not search old bodies unless a historical range was explicitly requested", async () => {
+    const time = new Date(Date.now() - 3 * 60 * 60 * 1000);
+    const row = await create({ createTime: time, requestBody: { text: "historical marker" } });
+    expect((await query("historical marker")).total).toBe(0);
+    expect((await query("historical marker", { startDate: time, endDate: time })).items[0]?.id).toBe(row.id);
+  });
   it("reads metadata and only the selected side and leaves legacy nullable fields unchanged", async () => {
     const row = await create({ requestBody: { input: "saved" }, responseBody: { output: "large saved response" } });
     const metadata = await repository.findMetadata(row.id);
@@ -93,8 +99,9 @@ describe("AI request log paged database queries", () => {
   it("breaks timestamp ties with ID and supports real database pagination", async () => {
     const time = new Date("2026-09-20T00:00:00Z");
     for (let i = 0; i < 6; i++) await create({ createTime: time, requestBody: { text: "page marker" } });
-    const first = await query("page marker", { pageSize: 3 });
-    const second = await query("page marker", { pageSize: 3, page: 2 });
+    const window = { startDate: time, endDate: time };
+    const first = await query("page marker", { ...window, pageSize: 3 });
+    const second = await query("page marker", { ...window, pageSize: 3, page: 2 });
     expect(first.total).toBe(6);
     expect(new Set([...first.items, ...second.items].map((item) => item.id)).size).toBe(6);
   });

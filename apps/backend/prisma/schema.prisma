@@ -989,6 +989,7 @@ model AIRequestLog {
   bodyOmissionReason  String?  @db.VarChar(24)
   attempts            Json?
   attemptsTruncated   Boolean?
+  capacityDiagnostics Json?
 
   @@index([outcome, createTime])
   @@index([createTime])
@@ -1973,6 +1974,8 @@ model RelayLogicalRequest {
   relayUsages RelayUsage[]
 
   @@unique([relayTokenId, requestId])
+  @@index([createTime])
+  @@index([requestId])
   @@index([relayTokenId, countedAt, createTime])
   @@map("relay_logical_requests")
 }

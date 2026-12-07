@@ -1,3 +1,10 @@
+import { RELAY_DIAGNOSTICS_WINDOW } from "@quyan/shared";
+import {
+  boundedDiagnosticsIds,
+  diagnosticsWindow,
+  RELAY_DIAGNOSTICS_BUDGET,
+  withDiagnosticsBodySearch,
+} from "@/util/relay/relay-diagnostics-query";
 import { IAM_AUTHORIZATION_LIMITS } from "@/iam/authorization-limits";
 import { isAiRequestLogResourceId } from "@/iam/resources/platform-ai-request-log-resources";
 import { iamAccountDenied } from "../users/iam-account-principal";
@@ -55,6 +62,8 @@ const metadataColumns = Prisma.raw(
     .map((key) => "\x60" + key + "\x60")
     .join(", "),
 );
+// Only the internal budget is substituted in the MySQL optimizer hint; user inputs remain bound.
+const bodyTimeLimit = Prisma.raw(`/*+ MAX_EXECUTION_TIME(${RELAY_DIAGNOSTICS_BUDGET.bodyStatementMs}) */`);
 function literalPattern(value: string): string {
   return "%" + value.replace(/[=%_]/g, "=$&") + "%";
 }
@@ -74,9 +83,29 @@ export class AIRequestLogRepository implements AIRequestLogStore, PlatformAiRequ
   public async updateByRequestId(requestId: string, data: Prisma.AIRequestLogUpdateManyMutationInput): Promise<void> {
     await prisma.aIRequestLog.updateMany({ where: { requestId, status: 1 }, data });
   }
+  private readonly candidates = new WeakMap<AIRequestLogQuery, Promise<string[]>>();
+  private candidateIds(query: AIRequestLogQuery): Promise<string[]> {
+    const { startDate, endDate } = diagnosticsWindow(
+      query.startDate,
+      query.endDate,
+      RELAY_DIAGNOSTICS_WINDOW.liveHours,
+    );
+    return boundedDiagnosticsIds(
+      (take) =>
+        prisma.aIRequestLog.findMany({
+          where: { createTime: { gte: startDate, lte: endDate } },
+          select: { id: true },
+          orderBy: [{ createTime: "desc" }, { id: "desc" }],
+          take,
+        }),
+      query.keyword?.trim() ? RELAY_DIAGNOSTICS_BUDGET.bodyRows : RELAY_DIAGNOSTICS_BUDGET.metadataRows,
+    );
+  }
   public async query(query: AIRequestLogQuery): Promise<{ items: AIRequestLogListItem[]; total: number }> {
-    if (query.keyword?.trim()) return this.queryKeyword(query);
-    const where = this.buildWhere(query);
+    const ids = await this.candidateIds(query);
+    if (!ids.length) return { items: [], total: 0 };
+    if (query.keyword?.trim()) return withDiagnosticsBodySearch(() => this.queryKeyword(query, ids));
+    const where = { ...this.buildWhere(query), id: { in: ids } };
     const [items, total] = await Promise.all([
       prisma.aIRequestLog.findMany({
         where,
@@ -110,10 +139,12 @@ export class AIRequestLogRepository implements AIRequestLogStore, PlatformAiRequ
     });
     return row ? { requestBody: null, responseBody: null, ...row } : null;
   }
-  public findAttempts(id: string): Promise<Pick<AIRequestLog, "attempts" | "attemptsTruncated"> | null> {
+  public findAttempts(
+    id: string,
+  ): Promise<Pick<AIRequestLog, "attempts" | "attemptsTruncated" | "capacityDiagnostics"> | null> {
     return prisma.aIRequestLog.findFirst({
       where: { id, status: 1 },
-      select: { attempts: true, attemptsTruncated: true },
+      select: { attempts: true, attemptsTruncated: true, capacityDiagnostics: true },
     });
   }
   private buildWhere(query: AIRequestLogQuery): Prisma.AIRequestLogWhereInput {
@@ -149,8 +180,8 @@ export class AIRequestLogRepository implements AIRequestLogStore, PlatformAiRequ
       ...(query.startDate || query.endDate ? { createTime: { gte: query.startDate, lte: query.endDate } } : {}),
     };
   }
-  private keywordWhere(query: AIRequestLogQuery): Prisma.Sql {
-    const clauses: Prisma.Sql[] = [Prisma.sql`status = 1`];
+  private keywordWhere(query: AIRequestLogQuery, ids: string[]): Prisma.Sql {
+    const clauses: Prisma.Sql[] = [Prisma.sql`status = 1`, Prisma.sql`id IN (${Prisma.join(ids)})`];
     const like = (column: string, value: string) =>
       Prisma.sql`${Prisma.raw("\x60" + column + "\x60")} LIKE ${literalPattern(value)} ESCAPE '='`;
     if (query.user?.trim())
@@ -205,16 +236,17 @@ export class AIRequestLogRepository implements AIRequestLogStore, PlatformAiRequ
     clauses.push(Prisma.sql`(${Prisma.join(keywordClauses, " OR ")})`);
     return Prisma.join(clauses, " AND ");
   }
-  private async queryKeyword(query: AIRequestLogQuery): Promise<{ items: AIRequestLogListItem[]; total: number }> {
-    const where = this.keywordWhere(query);
-    const [items, counts] = await Promise.all([
-      prisma.$queryRaw<AIRequestLogListItem[]>(
-        Prisma.sql`SELECT ${metadataColumns} FROM ai_request_logs WHERE ${where} ORDER BY createTime DESC, id DESC LIMIT ${query.pageSize} OFFSET ${(query.page - 1) * query.pageSize}`,
-      ),
-      prisma.$queryRaw<Array<{ total: bigint }>>(
-        Prisma.sql`SELECT COUNT(*) AS total FROM ai_request_logs WHERE ${where}`,
-      ),
-    ]);
+  private async queryKeyword(
+    query: AIRequestLogQuery,
+    ids: string[],
+  ): Promise<{ items: AIRequestLogListItem[]; total: number }> {
+    const where = this.keywordWhere(query, ids);
+    const items = await prisma.$queryRaw<AIRequestLogListItem[]>(
+      Prisma.sql`SELECT ${bodyTimeLimit} ${metadataColumns} FROM ai_request_logs FORCE INDEX (PRIMARY) WHERE ${where} ORDER BY createTime DESC, id DESC LIMIT ${query.pageSize} OFFSET ${(query.page - 1) * query.pageSize}`,
+    );
+    const counts = await prisma.$queryRaw<Array<{ total: bigint }>>(
+      Prisma.sql`SELECT ${bodyTimeLimit} COUNT(*) AS total FROM ai_request_logs FORCE INDEX (PRIMARY) WHERE ${where}`,
+    );
     return { items, total: Number(counts[0]?.total ?? 0) };
   }
   private validCursor(cursor: PlatformAiLogCollectionCursor) {
@@ -232,8 +264,13 @@ export class AIRequestLogRepository implements AIRequestLogStore, PlatformAiRequ
   ) {
     if (after) this.validCursor(after);
     if (boundary) this.validCursor(boundary);
+    // Every fresh IAM pass rechecks the indexed candidate set, including backdated inserts.
+    const candidates = (after ? this.candidates.get(query) : undefined) ?? this.candidateIds(query);
+    this.candidates.set(query, candidates);
+    const ids = await candidates;
+    if (!ids.length) return [];
     if (query.keyword?.trim()) {
-      const clauses = [this.keywordWhere(query)];
+      const clauses = [this.keywordWhere(query, ids)];
       if (after)
         clauses.push(
           Prisma.sql`(createTime < ${after.createTime} OR (createTime = ${after.createTime} AND id < ${after.id}))`,
@@ -248,11 +285,13 @@ export class AIRequestLogRepository implements AIRequestLogStore, PlatformAiRequ
           .map((key) => "\x60" + key + "\x60")
           .join(", "),
       );
-      return prisma.$queryRaw<PlatformAiLogCollectionTarget[]>(
-        Prisma.sql`SELECT ${columns} FROM ai_request_logs WHERE ${Prisma.join(clauses, " AND ")} ORDER BY createTime DESC, id DESC LIMIT ${IAM_AUTHORIZATION_LIMITS.resourcesPerRequest}`,
+      return withDiagnosticsBodySearch(() =>
+        prisma.$queryRaw<PlatformAiLogCollectionTarget[]>(
+          Prisma.sql`SELECT ${bodyTimeLimit} ${columns} FROM ai_request_logs FORCE INDEX (PRIMARY) WHERE ${Prisma.join(clauses, " AND ")} ORDER BY createTime DESC, id DESC LIMIT ${IAM_AUTHORIZATION_LIMITS.resourcesPerRequest}`,
+        ),
       );
     }
-    const clauses: Prisma.AIRequestLogWhereInput[] = [this.buildWhere(query)];
+    const clauses: Prisma.AIRequestLogWhereInput[] = [this.buildWhere(query), { id: { in: ids } }];
     if (after)
       clauses.push({
         OR: [{ createTime: { lt: after.createTime } }, { createTime: after.createTime, id: { lt: after.id } }],

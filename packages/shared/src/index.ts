@@ -160,3 +160,5 @@ export type {
 } from './model-mapping'
 
 export * from './data-maintenance-datasets'
+
+export { RELAY_DIAGNOSTICS_WINDOW } from './relay-diagnostics'

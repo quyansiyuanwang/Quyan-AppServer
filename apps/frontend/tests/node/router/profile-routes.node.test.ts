@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { RouteRecordRaw } from 'vue-router'
+import { createMemoryHistory, createRouter, type RouteRecordRaw } from 'vue-router'
+import { Permission } from '@quyan/shared'
 import { resolveSiteProfile } from '@/config/site-registry'
 import { createRoutesForProfile } from '@/router/routes'
 import { resolveCanonicalRouteUrl } from '@/router/routes'
@@ -30,6 +31,18 @@ const findRoute = (
 }
 
 describe('profile route factory', () => {
+  it('redirects old diagnostics bookmarks to the unified view with either original permission', () => {
+    const routes = createRoutesForProfile(getKnownProfile('ai.management.qysyw.cn'))
+    const router = createRouter({ routes, history: createMemoryHistory() })
+    const expected = { name: 'relayAIRequestLogs', query: { tab: 'relay' } }
+    expect(router.resolve('/diagnostics/requests').matched.at(-1)?.redirect).toEqual(expected)
+    expect(router.resolve('/relay/request-diagnostics').matched.at(-1)?.redirect).toEqual(expected)
+    expect(collectRouteNames(routes)).not.toContain('relayRequestDiagnostics')
+    expect(findRoute(routes, 'relayAIRequestLogs')?.meta?.anyPermissions).toEqual([
+      Permission.RELAY_AI_REQUEST_LOG_READ,
+      Permission.RELAY_REQUEST_DIAGNOSTICS_READ,
+    ])
+  })
   it('exposes the authenticated terminal workspace without projecting resource grants to global permissions', () => {
     const route = findRoute(
       createRoutesForProfile(getKnownProfile('terminal.qysyw.cn')),

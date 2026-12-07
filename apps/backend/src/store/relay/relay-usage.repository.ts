@@ -1,4 +1,5 @@
-import { RelayUsage } from "@prisma/client";
+import { relayDiagnosticsCandidateIds } from "./platform-relay-request-read.repository";
+import type { Prisma, RelayUsage } from "@prisma/client";
 import { prisma } from "@/config/database";
 import type {
   RelayTokenUsageAggregate,
@@ -317,7 +318,13 @@ export class RelayUsageRepository implements RelayUsageStore {
     startDate?: Date;
     endDate?: Date;
   }) {
-    const where: any = { ...(query.requestId ? { requestId: { contains: query.requestId } } : {}) };
+    if (!query.startDate || !query.endDate) throw new Error("Diagnostics query requires a closed time window");
+    const ids = await relayDiagnosticsCandidateIds(query.startDate, query.endDate);
+    if (!ids.length) return { total: 0, records: [] };
+    const where: Prisma.RelayLogicalRequestWhereInput = {
+      id: { in: ids },
+      ...(query.requestId ? { requestId: { contains: query.requestId } } : {}),
+    };
     if (query.startDate || query.endDate)
       where.createTime = {
         ...(query.startDate ? { gte: query.startDate } : {}),
@@ -327,27 +334,30 @@ export class RelayUsageRepository implements RelayUsageStore {
       where.relayToken = {
         OR: [{ name: { contains: query.keyword } }, { user: { username: { contains: query.keyword } } }],
       };
-    const attemptWhere: any = {};
+    const attemptWhere: Prisma.RelayUsageWhereInput = {};
     if (query.outcome === "success") attemptWhere.statusCode = { gte: 200, lt: 400 };
     if (query.outcome === "client-error") attemptWhere.statusCode = { gte: 400, lt: 500 };
     if (query.outcome === "server-error") attemptWhere.statusCode = { gte: 500 };
     if (Object.keys(attemptWhere).length)
       where.AND = [
         {
-          OR: [{ relayUsages: { some: attemptWhere } }, { tokenAttributions: { some: { relayUsage: attemptWhere } } }],
+          OR: [
+            { relayUsages: { some: { status: 1, ...attemptWhere } } },
+            { tokenAttributions: { some: { status: 1, relayUsage: { status: 1, ...attemptWhere } } } },
+          ],
         },
       ];
     const [total, records] = await prisma.$transaction([
       prisma.relayLogicalRequest.count({ where }),
       prisma.relayLogicalRequest.findMany({
         where,
-        orderBy: { createTime: "desc" },
+        orderBy: [{ createTime: "desc" }, { id: "desc" }],
         skip: (query.page - 1) * query.pageSize,
         take: query.pageSize,
         include: {
           relayToken: { select: { id: true, name: true, userId: true, user: { select: { username: true } } } },
-          tokenAttributions: { include: { relayUsage: true } },
-          relayUsages: { orderBy: { createTime: "asc" } },
+          tokenAttributions: { where: { status: 1 }, include: { relayUsage: true } },
+          relayUsages: { where: { status: 1 }, orderBy: { createTime: "asc" } },
         },
       }),
     ]);
@@ -355,47 +365,63 @@ export class RelayUsageRepository implements RelayUsageStore {
       total,
       records: records.map((record) => ({
         ...record,
-        relayUsages: [...record.relayUsages, ...record.tokenAttributions.map((item) => item.relayUsage)].sort(
-          (a, b) => a.createTime.getTime() - b.createTime.getTime(),
-        ),
+        relayUsages: [
+          ...new Map(
+            [...record.relayUsages, ...record.tokenAttributions.map((item) => item.relayUsage)]
+              .filter((usage) => usage.status === 1)
+              .map((usage) => [usage.id, usage]),
+          ).values(),
+        ].sort((a, b) => a.createTime.getTime() - b.createTime.getTime() || a.id.localeCompare(b.id)),
       })),
     };
   }
 
-  async findRequestRouteTrace(requestId: string) {
+  async findRequestRouteTrace(requestId: string, relayTokenId?: string, withChannels = true) {
     const include = {
-      relayUsages: { orderBy: { createTime: "asc" as const } },
-      tokenAttributions: { include: { relayUsage: true } },
+      relayUsages: { where: { status: 1 }, orderBy: { createTime: "asc" as const } },
+      tokenAttributions: { where: { status: 1 }, include: { relayUsage: true } },
     };
-    const record =
-      (await prisma.relayLogicalRequest.findFirst({
-        where: { requestId, tokenAttributions: { some: { depth: 0 } } },
-        include,
-      })) ??
-      (await prisma.relayLogicalRequest.findFirst({ where: { requestId }, orderBy: { createTime: "desc" }, include }));
-    if (!record) return null;
+    const record = relayTokenId
+      ? await prisma.relayLogicalRequest.findUnique({
+          where: { relayTokenId_requestId: { relayTokenId, requestId } },
+          include,
+        })
+      : ((await prisma.relayLogicalRequest.findFirst({
+          where: { requestId, tokenAttributions: { some: { depth: 0 } } },
+          include,
+        })) ??
+        (await prisma.relayLogicalRequest.findFirst({
+          where: { requestId },
+          orderBy: { createTime: "desc" },
+          include,
+        })));
+    if (!record || record.requestId !== requestId || (relayTokenId && record.relayTokenId !== relayTokenId))
+      return null;
 
     const usages = [
       ...new Map(
-        [...record.relayUsages, ...record.tokenAttributions.map((item) => item.relayUsage)].map((usage) => [
-          usage.id,
-          usage,
-        ]),
+        [...record.relayUsages, ...record.tokenAttributions.map((item) => item.relayUsage)]
+          .filter((usage) => usage.status === 1)
+          .map((usage) => [usage.id, usage]),
       ).values(),
     ].sort((a, b) => a.createTime.getTime() - b.createTime.getTime());
-    const channelIds = [...new Set(usages.map((usage) => usage.executionChannelId).filter(Boolean))];
+    const channelIds = withChannels
+      ? [...new Set(usages.map((usage) => usage.executionChannelId).filter(Boolean))]
+      : [];
     const channelNames = new Map(
-      (
-        await prisma.relayChannel.findMany({
-          where: { id: { in: channelIds as string[] } },
-          select: { id: true, name: true },
-        })
+      (channelIds.length
+        ? await prisma.relayChannel.findMany({
+            where: { id: { in: channelIds as string[] } },
+            select: { id: true, name: true },
+          })
+        : []
       ).map((channel) => [channel.id, channel.name]),
     );
     return {
       requestId: record.requestId,
       relayUsages: usages.map((usage) => ({
         ...usage,
+        executionChannelId: withChannels ? usage.executionChannelId : undefined,
         executionChannelName: usage.executionChannelId ? channelNames.get(usage.executionChannelId) : undefined,
       })),
     };

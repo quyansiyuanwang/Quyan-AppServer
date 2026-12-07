@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { Permission, type IamPrincipal } from "@quyan/shared";
+import { Permission, RELAY_DIAGNOSTICS_WINDOW, type IamPrincipal } from "@quyan/shared";
 import { env } from "@/config/env";
 import { IamAuthorizationService } from "@/iam/iam-authorization.service";
 import { fingerprintIamPolicies } from "@/iam/evaluator/policy-set-fingerprint";
@@ -20,6 +20,7 @@ import {
 import { relayRequestDiagnosticsQuerySchema } from "@/api/schema/relay/relay.schema";
 import type { RelayRequestDiagnosticsPageDto, RelayRequestRouteTraceDto } from "@/api/dto/relay/relay.dto";
 import { PermissionService } from "../users/permission.service";
+import { diagnosticsWindow } from "@/util/relay/relay-diagnostics-query";
 import { BadRequestError } from "@/util/errors";
 import { getLogger, LogCategory } from "@/util/logger";
 import type { TypedRequest } from "@/types/express";
@@ -163,7 +164,8 @@ export class PlatformRelayRequestReadIamService {
     actorUserId: string,
     input: Omit<RelayRequestReadQuery, "page" | "pageSize"> & { page?: number; pageSize?: number },
     request: TypedRequest | undefined,
-    legacy: () => Promise<RelayRequestDiagnosticsPageDto>,
+    legacy: (query: RelayRequestReadQuery) => Promise<RelayRequestDiagnosticsPageDto>,
+    defaultHours: number = RELAY_DIAGNOSTICS_WINDOW.maxHours,
   ): Promise<RelayRequestDiagnosticsPageDto> {
     const parsed = relayRequestDiagnosticsQuerySchema.strict().safeParse(input);
     if (
@@ -171,7 +173,18 @@ export class PlatformRelayRequestReadIamService {
       (parsed.data.startDate && parsed.data.endDate && new Date(parsed.data.startDate) > new Date(parsed.data.endDate))
     )
       throw new BadRequestError("Invalid request diagnostics query", undefined, { messageKey: "errors.badRequest" });
-    const query = { ...parsed.data, page: parsed.data.page ?? 1, pageSize: parsed.data.pageSize ?? 20 };
+    const dates = diagnosticsWindow(
+      parsed.data.startDate ? new Date(parsed.data.startDate) : undefined,
+      parsed.data.endDate ? new Date(parsed.data.endDate) : undefined,
+      defaultHours,
+    );
+    const query = {
+      ...parsed.data,
+      startDate: dates.startDate.toISOString(),
+      endDate: dates.endDate.toISOString(),
+      page: parsed.data.page ?? 1,
+      pageSize: parsed.data.pageSize ?? 20,
+    };
     return this.run(
       actorUserId,
       request,
@@ -237,7 +250,7 @@ export class PlatformRelayRequestReadIamService {
             throw iamAccountDenied();
         return { total: initial.total, page: query.page, pageSize: query.pageSize, records };
       },
-      legacy,
+      () => legacy(query),
     );
   }
   async trace(
@@ -245,10 +258,13 @@ export class PlatformRelayRequestReadIamService {
     requestId: string,
     request: TypedRequest | undefined,
     legacy: () => Promise<RelayRequestRouteTraceDto>,
+    relayTokenId?: string,
+    withChannels = true,
   ): Promise<RelayRequestRouteTraceDto> {
     if (
       typeof requestId !== "string" ||
       !requestId.length ||
+      (relayTokenId !== undefined && !isRelayLogicalRequestId(relayTokenId)) ||
       requestId.length > 64 ||
       Array.from(requestId).some((char) => char.charCodeAt(0) <= 32 || char.charCodeAt(0) === 127)
     )
@@ -256,17 +272,17 @@ export class PlatformRelayRequestReadIamService {
     return this.run(
       actorUserId,
       request,
-      true,
+      withChannels,
       async (guard, hydrate) => {
-        const target = await this.repository.traceTarget(requestId),
+        const target = await this.repository.traceTarget(requestId, relayTokenId),
           resource = platformRelayRequestArn(target.id);
         if (
           (await guard.decide(listAction, [resource]))[0] !== "Allow" ||
-          (await guard.decide(traceAction, [resource]))[0] !== "Allow"
+          (withChannels && (await guard.decide(traceAction, [resource]))[0] !== "Allow")
         )
           throw iamAccountDenied();
         if (!hydrate) return { requestId, attempts: [] };
-        const data = await this.repository.hydrate(target, true);
+        const data = await this.repository.hydrate(target, withChannels);
         const ids = [
           ...new Set(
             data.usages
@@ -279,22 +295,23 @@ export class PlatformRelayRequestReadIamService {
           (await guard.decide(poolAction, ids.map(platformRelayChannelArn))).some((value) => value !== "Allow")
         )
           throw iamAccountDenied();
-        const channels = await this.repository.channels(ids),
+        const channels = withChannels ? await this.repository.channels(ids) : [],
           names = new Map(channels.map((row) => [row.id, row.name]));
         const result = {
           resourceArn: resource,
           requestId,
           attempts: data.usages.map((usage) => ({
             ...this.attempt(usage),
-            executionChannelId: usage.executionChannelId ?? undefined,
-            executionChannelName: usage.executionChannelId ? names.get(usage.executionChannelId) : undefined,
+            executionChannelId: withChannels ? (usage.executionChannelId ?? undefined) : undefined,
+            executionChannelName:
+              withChannels && usage.executionChannelId ? names.get(usage.executionChannelId) : undefined,
           })),
         };
         await guard.recheck();
         if (
-          JSON.stringify(await this.repository.traceTarget(requestId)) !== JSON.stringify(target) ||
-          JSON.stringify(await this.repository.hydrate(target, true)) !== JSON.stringify(data) ||
-          JSON.stringify(await this.repository.channels(ids)) !== JSON.stringify(channels)
+          JSON.stringify(await this.repository.traceTarget(requestId, relayTokenId)) !== JSON.stringify(target) ||
+          JSON.stringify(await this.repository.hydrate(target, withChannels)) !== JSON.stringify(data) ||
+          (withChannels && JSON.stringify(await this.repository.channels(ids)) !== JSON.stringify(channels))
         )
           throw iamAccountDenied();
         return result;

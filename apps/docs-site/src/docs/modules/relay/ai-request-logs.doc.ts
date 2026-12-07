@@ -7,10 +7,10 @@ export default defineDocsPage({
   category: { en: 'Relay', 'zh-CN': '转发' },
   title: { en: 'AI request logs', 'zh-CN': 'AI 请求日志' },
   summary: {
-    en: 'Find AI requests, inspect outcomes and saved content, and understand capture limits, archives, and access.',
-    'zh-CN': '查找 AI 请求、调查执行结果和已保存正文，了解采集限制、历史归档与访问权限。',
+    en: 'Find AI requests, inspect execution channels, queue failures and saved content, and understand access and archives.',
+    'zh-CN': '查找 AI 请求，调查实际执行渠道、排队失败和已保存正文，了解访问权限和历史归档。',
   },
   tags: ['relay', 'logs', 'audit', 'content safety', 'iam', 'authorization'],
-  updatedAt: '2026-10-30',
+  updatedAt: '2026-12-07',
   content: { en: contentEn, 'zh-CN': contentZh },
 })

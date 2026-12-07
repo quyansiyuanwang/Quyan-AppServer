@@ -304,7 +304,6 @@ const zhCN = {
     relayChannelHealth: '渠道状态',
     relayChannelProbes: '渠道余额探针',
     relayAIRequestLogs: 'AI 请求日志',
-    relayRequestDiagnostics: '请求诊断',
     upstreamStatus: '上游状态',
     remoteTerminal: '云终端控制台',
     relayChannels: '渠道管理',

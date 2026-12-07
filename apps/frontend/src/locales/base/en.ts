@@ -315,7 +315,6 @@ const en = {
     relayChannelHealth: 'Channel Health',
     relayChannelProbes: 'Channel Balance Probes',
     relayAIRequestLogs: 'AI Request Logs',
-    relayRequestDiagnostics: 'Request Diagnostics',
     upstreamStatus: 'Upstream Status',
     remoteTerminal: 'Cloud Terminal',
     relayChannels: 'Channel Management',

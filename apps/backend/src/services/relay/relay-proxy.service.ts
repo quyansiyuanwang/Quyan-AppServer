@@ -156,6 +156,7 @@ import {
   getAIRequestLogContext,
   ensureAIRequestLogId,
   recordAIRequestFailure,
+  recordAIRequestCapacity,
   recordAIRequestAttempt,
   beginAIRequestAttempt,
   hasAIRequestAttempt,
@@ -1351,24 +1352,31 @@ export class RelayProxyService {
   private async acquireNamedCapacityLease<TPolicyName extends RelayCapacityPolicyName>(
     policyName: TPolicyName,
     context: RelayCapacityPolicyContextMap[TPolicyName],
+    response?: Parameters<typeof recordAIRequestCapacity>[0],
   ): Promise<RelayConcurrencyLease> {
     const policy = this.getCapacityPolicy(policyName, context);
-    return this.acquireConcurrencySlot(policy);
+    return this.acquireConcurrencySlot(policy, response);
   }
 
   private getRelayConcurrencyStatusLimits(relayConfig: Awaited<ReturnType<RelayConfigService["getRelayConfig"]>>) {
     return projectRelayConcurrencyLimits(relayConfig);
   }
 
-  private acquireConcurrencySlot(params: {
-    userId: string;
-    scope: RelayConcurrencyScope;
-    maxConcurrency: number;
-    queueTimeout: number;
-    enableQueue: boolean;
-    slotTtlSeconds: number;
-  }): Promise<RelayConcurrencyLease> {
-    return this.relayConcurrencyService.acquire(params);
+  private acquireConcurrencySlot(
+    params: {
+      userId: string;
+      scope: RelayConcurrencyScope;
+      maxConcurrency: number;
+      queueTimeout: number;
+      enableQueue: boolean;
+      slotTtlSeconds: number;
+    },
+    response?: Parameters<typeof recordAIRequestCapacity>[0],
+  ): Promise<RelayConcurrencyLease> {
+    return this.relayConcurrencyService.acquire(
+      params,
+      getAIRequestLogContext(response) ? (snapshot) => recordAIRequestCapacity(response, snapshot) : undefined,
+    );
   }
 
   private async acquireConcurrencySlotLegacy(params: {
@@ -3282,12 +3290,16 @@ export class RelayProxyService {
     const compositeContext = getCompositeContext(req);
     const concurrencyLease =
       (compositeContext?.lease as any) ??
-      (await this.acquireNamedCapacityLease("relayUpstreamConcurrency", {
-        userId: relayToken.userId,
-        isImageRequest,
-        isStreamRequest: isStreamRequested,
-        relayConfig,
-      }));
+      (await this.acquireNamedCapacityLease(
+        "relayUpstreamConcurrency",
+        {
+          userId: relayToken.userId,
+          isImageRequest,
+          isStreamRequest: isStreamRequested,
+          relayConfig,
+        },
+        req.res ?? res,
+      ));
     if (compositeContext) compositeContext.lease = concurrencyLease;
     const stopConcurrencyLeaseHeartbeat =
       compositeContext?.stopHeartbeat ??

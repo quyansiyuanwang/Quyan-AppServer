@@ -124,14 +124,6 @@ class RelayTokenService {
     )
   }
 
-  async getRequestDiagnostics(params: Record<string, string | number | undefined>) {
-    return this.unwrapResponse(await relayApi.getRequestDiagnostics({ params }))
-  }
-
-  async getRequestRouteTrace(requestId: string) {
-    return this.unwrapResponse(await relayApi.getRequestRouteTrace({ path: { requestId } }))
-  }
-
   private assertSuccess(result: { code?: number; message?: string } | null | undefined) {
     if (!result) {
       throw new Error('Request failed')

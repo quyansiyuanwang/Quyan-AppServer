@@ -359,6 +359,9 @@ const en = {
     pricingApplicationConflict:
       "The model already exists, you have a pending application for it, or this application has already been reviewed. Refresh and try again.",
     aiRequestLogInvalidCursor: "Invalid AI request log cursor or content location",
+    diagnosticsTimeWindow: "Choose a valid time window of no more than 24 hours",
+    diagnosticsTooBroad: "This search covers too many records. Narrow the time window and try again",
+    diagnosticsSearchBusy: "Another body search is running. Please try again shortly",
     aiRequestLogNotFound: "AI request log not found",
     channelDeleted: "Channel deleted successfully",
     providerServiceOwnershipRequired: "Only the original submitter may update this channel service",

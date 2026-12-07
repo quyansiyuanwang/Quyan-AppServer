@@ -1,3 +1,7 @@
+import { Permission, RELAY_DIAGNOSTICS_WINDOW } from "@quyan/shared";
+import { RelayTokenService } from "@/services/relay/relay-token.service";
+import { relayRequestDiagnosticsQuerySchema } from "@/api/schema/relay/relay.schema";
+import type { RelayRequestDiagnosticsPageDto, RelayRequestRouteTraceDto } from "@/api/dto/relay/relay.dto";
 import { PlatformAiRequestLogListIamService } from "@/services/relay/platform-ai-request-log-list-iam.service";
 import { ramAccountResourceResolver } from "@/iam/request/resource-resolvers";
 import {
@@ -36,6 +40,87 @@ export class AIRequestLogController extends Controller {
   private readonly service = AIRequestLogService.getInstance();
   private readonly iamLists = PlatformAiRequestLogListIamService.getInstance();
   private readonly iamReads = PlatformAiRequestLogReadIamService.getInstance();
+  private get relayRequests() {
+    return RelayTokenService.getInstance();
+  }
+
+  @Get("relay-records")
+  @Security("jwt", ["relay:usage:read"])
+  @Middlewares(
+    iamCollectionAuthorizationMiddleware({
+      action: "quyan:relay:ListRequestDiagnostics",
+      resourceKind: "collection",
+      resource: ramAccountResourceResolver,
+      legacyPermissions: [Permission.RELAY_REQUEST_DIAGNOSTICS_READ],
+    }),
+    validateQuery(relayRequestDiagnosticsQuerySchema),
+  )
+  public async relayRecords(
+    @Request() request: TypedRequest,
+    @Query() page?: number,
+    @Query() pageSize?: number,
+    @Query() requestId?: string,
+    @Query() keyword?: string,
+    @Query() outcome?: "success" | "client-error" | "server-error",
+    @Query() startDate?: string,
+    @Query() endDate?: string,
+  ): Promise<RelayRequestDiagnosticsPageDto> {
+    return this.relayRequests.getRequestDiagnostics(
+      request.user!.userId,
+      {
+        page,
+        pageSize,
+        requestId,
+        keyword,
+        outcome,
+        startDate,
+        endDate,
+      },
+      request,
+      RELAY_DIAGNOSTICS_WINDOW.liveHours,
+    );
+  }
+
+  @Get("relay-records/{relayTokenId}/{requestId}")
+  @Security("jwt", ["relay:usage:read"])
+  @Middlewares(
+    iamCollectionAuthorizationMiddleware({
+      action: "quyan:relay:ListRequestDiagnostics",
+      resourceKind: "collection",
+      resource: ramAccountResourceResolver,
+      legacyPermissions: [Permission.RELAY_REQUEST_DIAGNOSTICS_READ],
+    }),
+  )
+  public async relayRecord(
+    @Request() request: TypedRequest,
+    @Path() relayTokenId: string,
+    @Path() requestId: string,
+  ): Promise<RelayRequestRouteTraceDto> {
+    return this.relayRequests.getRequestRouteTrace(request.user!.userId, requestId, request, relayTokenId, false);
+  }
+
+  @Get("relay-records/{relayTokenId}/{requestId}/route-trace")
+  @Security("jwt", ["relay:usage:read"])
+  @Middlewares(
+    iamCollectionAuthorizationMiddleware({
+      action: "quyan:relay:GetRequestRouteTrace",
+      resourceKind: "collection",
+      resource: ramAccountResourceResolver,
+      legacyPermissions: [
+        Permission.RELAY_REQUEST_DIAGNOSTICS_READ,
+        Permission.RELAY_REQUEST_ROUTE_TRACE_READ,
+        Permission.RELAY_CHANNEL_POOL_METADATA_READ,
+      ],
+    }),
+  )
+  public async relayRecordRouteTrace(
+    @Request() request: TypedRequest,
+    @Path() relayTokenId: string,
+    @Path() requestId: string,
+  ): Promise<RelayRequestRouteTraceDto> {
+    return this.relayRequests.getRequestRouteTrace(request.user!.userId, requestId, request, relayTokenId);
+  }
+
   @Get()
   @Security("jwt")
   @Middlewares(

@@ -316,7 +316,6 @@ const emoji = {
     relayChannelHealth: '📡 💚',
     relayChannelProbes: '🧪 💳',
     relayAIRequestLogs: '📝 🤖',
-    relayRequestDiagnostics: '🔎 📨',
     upstreamStatus: '🌊 🚥',
     remoteTerminal: '🖥️ ⌨️',
     relayChannels: '📡 ♿',
