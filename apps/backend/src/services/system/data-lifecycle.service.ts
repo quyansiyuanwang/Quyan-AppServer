@@ -1,6 +1,9 @@
 import { createHash } from "crypto";
-import { promises as fs } from "fs";
-import { gzipSync } from "zlib";
+import { createReadStream, createWriteStream, promises as fs } from "fs";
+import { tmpdir } from "os";
+import { Readable, Transform } from "stream";
+import { pipeline } from "stream/promises";
+import { createGzip } from "zlib";
 import { expiredServerLogFiles, openServerLogFile, serverLogDirectory } from "@/util/server-log-files";
 import type { Request } from "express";
 import OSS from "ali-oss";
@@ -37,7 +40,8 @@ import type { TypedRequest } from "@/types/express";
 import { iamAccountDenied } from "@/store/users/iam-account-principal";
 
 const logger = getLogger("DataLifecycleService", LogCategory.SYSTEM);
-const ARCHIVE_BATCH_SIZE = 1000;
+const ARCHIVE_BATCH_SIZE = 100;
+const ARCHIVE_UPLOAD_BYTES_PER_SECOND = 192 * 1024;
 const SERVER_LOG_DATASET = "server_logs" as const;
 const DEFAULT_SCHEDULE_TIME = "03:20";
 const SCHEDULE_TIMEZONE = "Asia/Shanghai";
@@ -47,6 +51,58 @@ const isDataset = (value: string): value is DataLifecycleDataset =>
 
 function stringifyArchiveRow(row: Record<string, unknown>): string {
   return JSON.stringify(row, (_key, value) => (typeof value === "bigint" ? value.toString() : value));
+}
+
+async function createVerifiedArchiveObject(
+  client: OSS,
+  objectKey: string,
+  source: Buffer | AsyncIterable<Uint8Array>,
+  compress: boolean,
+): Promise<{ sha256: string; byteSize: number }> {
+  const workDirectory = await fs.mkdtemp(`${tmpdir()}/appserver-archive-`);
+  const archivePath = `${workDirectory}/archive.gz`;
+  try {
+    const input = Buffer.isBuffer(source) ? Readable.from([source]) : Readable.from(source);
+    if (compress) await pipeline(input, createGzip({ level: 6 }), createWriteStream(archivePath, { flags: "wx" }));
+    else await pipeline(input, createWriteStream(archivePath, { flags: "wx" }));
+
+    const hash = createHash("sha256");
+    for await (const chunk of createReadStream(archivePath)) hash.update(chunk);
+    const sha256 = hash.digest("hex");
+    const { size: byteSize } = await fs.stat(archivePath);
+    const startedAt = Date.now();
+    let streamedBytes = 0;
+    const throttled = createReadStream(archivePath).pipe(
+      new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          streamedBytes += chunk.length;
+          const elapsedBudget = (streamedBytes / ARCHIVE_UPLOAD_BYTES_PER_SECOND) * 1000;
+          const delay = Math.ceil(startedAt + elapsedBudget - Date.now());
+          if (delay > 0) setTimeout(() => callback(null, chunk), delay);
+          else callback(null, chunk);
+        },
+      }),
+    );
+    await client.putStream(objectKey, throttled, {
+      contentLength: byteSize,
+      headers: {
+        "Content-Type": "application/gzip",
+        "x-oss-meta-sha256": sha256,
+      },
+    } as OSS.PutStreamOptions);
+    const head = await client.head(objectKey);
+    const metadata = Object.fromEntries(
+      Object.entries((head.res.headers || {}) as Record<string, string | undefined>).map(([key, value]) => [
+        key.toLowerCase(),
+        value,
+      ]),
+    );
+    if (metadata["x-oss-meta-sha256"] !== sha256 || Number(metadata["content-length"] || 0) !== byteSize)
+      throw new Error("Archive object verification failed");
+    return { sha256, byteSize };
+  } finally {
+    await fs.rm(workDirectory, { recursive: true, force: true });
+  }
 }
 
 function candidateSummaryValue(value: unknown): string {
@@ -421,37 +477,21 @@ export class DataLifecycleService {
       let lastArtifact: Awaited<ReturnType<ObservabilityRepository["createArchiveArtifact"]>> | undefined;
       const client = this.getOssClient();
 
-      // Fetch the oldest remaining rows after each successful deletion. This keeps
-      // the export bounded while ensuring a run drains all candidates, even when
-      // the dataset is much larger than ARCHIVE_BATCH_SIZE.
+      // Fetch the oldest remaining rows after each successful deletion. The small batch
+      // bounds database and process memory while preserving complete-run behavior.
       while (true) {
         await guard?.recheck();
         const records = await this.repository.listDatasetBatch(dataset, cutoffAt, ARCHIVE_BATCH_SIZE);
         if (records.length === 0) break;
 
         await guard?.recheck();
-        const body = Buffer.from(`${records.map(stringifyArchiveRow).join("\n")}\n`, "utf8");
-        const compressed = gzipSync(body, { level: 9 });
-        const sha256 = createHash("sha256").update(compressed).digest("hex");
         const objectKey = this.objectKey(dataset, run.id, cutoffAt, batchNumber);
+        const rows = async function* () {
+          for (const record of records) yield Buffer.from(`${stringifyArchiveRow(record)}\n`, "utf8");
+        };
         await guard?.recheck();
-        await client.put(objectKey, compressed, {
-          headers: {
-            // These are downloadable archive files, not HTTP-compressed responses.
-            // Setting Content-Encoding makes browsers transparently decompress the
-            // payload while preserving the .gz filename, which breaks re-imports.
-            "Content-Type": "application/gzip",
-            "x-oss-meta-sha256": sha256,
-          },
-        });
+        const { sha256, byteSize } = await createVerifiedArchiveObject(client, objectKey, rows(), true);
         await guard?.recheck();
-        const head = await client.head(objectKey);
-        await guard?.recheck();
-        const metadata = (head.res.headers || {}) as Record<string, string | undefined>;
-        const uploadedChecksum = metadata["x-oss-meta-sha256"];
-        const uploadedLength = Number(metadata["content-length"] || 0);
-        if (uploadedChecksum !== sha256 || uploadedLength !== compressed.byteLength)
-          throw new Error("Archive object verification failed");
 
         const ids = records.map((record) => String(record.id)).filter(Boolean);
         if (ids.length === 0) throw new Error("Archive batch contained no identifiable records");
@@ -461,7 +501,7 @@ export class DataLifecycleService {
           objectKey,
           sha256,
           recordCount: ids.length,
-          byteSize: BigInt(compressed.byteLength),
+          byteSize: BigInt(byteSize),
           expiresAt:
             policy.archiveRetentionDays == null
               ? null
@@ -809,30 +849,15 @@ export class DataLifecycleService {
       for (const [index, candidate] of candidates.entries()) {
         await input.guard?.recheck();
         const source = await this.readServerLogCandidate(candidate.path);
-        const compressed = candidate.name.endsWith(".gz") ? source : gzipSync(source, { level: 9 });
-        const sha256 = createHash("sha256").update(compressed).digest("hex");
         const objectKey = this.objectKey(SERVER_LOG_DATASET, input.run.id, input.cutoffAt, index, candidate.name);
         await input.guard?.recheck();
-        await client.put(objectKey, compressed, {
-          headers: {
-            "Content-Type": "application/gzip",
-            "x-oss-meta-sha256": sha256,
-          },
-        });
-        await input.guard?.recheck();
-        const head = await client.head(objectKey);
-        await input.guard?.recheck();
-        const metadata = Object.fromEntries(
-          Object.entries((head.res.headers || {}) as Record<string, string | undefined>).map(([key, value]) => [
-            key.toLowerCase(),
-            value,
-          ]),
+        const { sha256, byteSize } = await createVerifiedArchiveObject(
+          client,
+          objectKey,
+          source,
+          !candidate.name.endsWith(".gz"),
         );
-        if (
-          metadata["x-oss-meta-sha256"] !== sha256 ||
-          Number(metadata["content-length"] || 0) !== compressed.byteLength
-        )
-          throw new Error("Archive object verification failed");
+        await input.guard?.recheck();
 
         const artifactInput = {
           lifecycleRunId: input.run.id,
@@ -840,7 +865,7 @@ export class DataLifecycleService {
           objectKey,
           sha256,
           recordCount: 1,
-          byteSize: BigInt(compressed.byteLength),
+          byteSize: BigInt(byteSize),
           expiresAt:
             input.policy.archiveRetentionDays == null
               ? null
