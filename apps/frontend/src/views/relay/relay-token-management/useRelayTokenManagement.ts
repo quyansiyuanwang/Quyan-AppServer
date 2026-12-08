@@ -1123,20 +1123,27 @@ export const useRelayTokenManagement = () => {
     },
   )
 
-  watch(showEditDialog, (isOpen) => {
-    setFloatingOverlayHidden(isOpen)
-    if (isOpen) {
-      setTimeout(() => {
-        initSortable()
-      }, 100)
-    } else {
-      setMappingInspectionState({ loading: false, pending: false, failed: false })
-      resetTokenChannelEditorState()
+  watch(
+    [showEditDialog, () => editForm.value.routingMode, desktopChannelListRef, mobileChannelListRef],
+    async ([isOpen, routingMode]) => {
+      setFloatingOverlayHidden(isOpen)
       destroySortable()
-    }
-  })
+
+      if (!isOpen) {
+        setMappingInspectionState({ loading: false, pending: false, failed: false })
+        resetTokenChannelEditorState()
+        return
+      }
+
+      if (routingMode !== 'ordered') return
+      await nextTick()
+      if (showEditDialog.value && editForm.value.routingMode === 'ordered') initSortable()
+    },
+    { flush: 'post' },
+  )
 
   onBeforeUnmount(() => {
+    destroySortable()
     resetFloatingOverlayHidden()
   })
 
