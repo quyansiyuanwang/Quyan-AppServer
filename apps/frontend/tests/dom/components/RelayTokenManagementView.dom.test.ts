@@ -513,6 +513,30 @@ describe('RelayTokenManagementView', () => {
     }
   })
 
+  it('initializes ordered channel drag after switching routing modes while the drawer is open', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+
+    vm.openEditDialog(
+      createRelayTokenFixture({
+        routingMode: 'automatic-pool',
+        automaticProxyPoolChannelId: 'channel-pool',
+        channelConfigs: [],
+      }),
+    )
+    await flushPromises()
+    expect(sortableInstancesMock).toHaveLength(0)
+
+    vm.editForm.routingMode = 'ordered'
+    await flushPromises()
+
+    expect(sortableInstancesMock.some((sortable) => sortable.element.classList.contains('channel-config-list'))).toBe(
+      true,
+    )
+    wrapper.unmount()
+  })
+
   it('persists configurable desktop token columns and applies their display order', async () => {
     const wrapper = mountView()
     await flushPromises()

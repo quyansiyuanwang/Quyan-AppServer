@@ -108,26 +108,39 @@ export class RelayProxyController extends Controller {
     return this.relayTokenService.getCurrentTokenQuotaSummaryLegacy(relayToken);
   }
 
-  private async handleModelsRequest(request: ExpressRequest): Promise<any> {
+  private async handleModelsRequest(request: ExpressRequest, version?: string): Promise<any> {
     const token = extractRelayToken(request);
     if (!token) throw new UnauthorizedError("Invalid relay token", undefined, { messageKey: "relayToken.invalid" });
 
     const relayToken = await this.relayTokenService.validateProxyToken(token, request, "models");
+    const isGeminiApi =
+      (version?.toLowerCase().includes("beta") ?? false) ||
+      Boolean(request.query?.key) ||
+      Boolean(request.headers?.["x-goog-api-key"]);
     const filteredModelNames = await this.relayProxyService.getAvailableModelsForToken(
       relayToken,
-      "openai-chat-completions",
+      isGeminiApi ? "gemini" : "openai-chat-completions",
     );
 
-    const created = Math.floor(Date.now() / 1000);
-    const response = {
-      object: "list",
-      data: filteredModelNames.map((modelName) => ({
-        id: modelName,
-        object: "model",
-        created,
-        owned_by: "relay",
-      })),
-    };
+    const response = isGeminiApi
+      ? {
+          models: filteredModelNames.map((modelName) => ({
+            name: `models/${modelName}`,
+            version: "1",
+            displayName: modelName,
+            description: modelName,
+            supportedGenerationMethods: ["generateContent", "streamGenerateContent"],
+          })),
+        }
+      : {
+          object: "list",
+          data: filteredModelNames.map((modelName) => ({
+            id: modelName,
+            object: "model",
+            created: Math.floor(Date.now() / 1000),
+            owned_by: "relay",
+          })),
+        };
 
     skipResponseWrapper(request as any);
 
@@ -153,8 +166,7 @@ export class RelayProxyController extends Controller {
   @Get("v{version}/models")
   @SuccessResponse(HttpStatusCode.Ok, "Success")
   public async modelsVAny(@Path() version: string, @Request() request: ExpressRequest): Promise<any> {
-    void version;
-    return this.handleModelsRequest(request);
+    return this.handleModelsRequest(request, version);
   }
 
   @Get("models")
