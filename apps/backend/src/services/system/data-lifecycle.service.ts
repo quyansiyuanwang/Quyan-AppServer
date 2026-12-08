@@ -3,7 +3,7 @@ import { createReadStream, createWriteStream, promises as fs } from "fs";
 import { tmpdir } from "os";
 import { Readable, Transform } from "stream";
 import { pipeline } from "stream/promises";
-import { createGzip } from "zlib";
+import { createGzip, gzipSync } from "zlib";
 import { expiredServerLogFiles, openServerLogFile, serverLogDirectory } from "@/util/server-log-files";
 import type { Request } from "express";
 import OSS from "ali-oss";
@@ -59,6 +59,31 @@ async function createVerifiedArchiveObject(
   source: Buffer | AsyncIterable<Uint8Array>,
   compress: boolean,
 ): Promise<{ sha256: string; byteSize: number }> {
+  if (typeof client.putStream !== "function") {
+    const chunks: Buffer[] = [];
+    if (Buffer.isBuffer(source)) chunks.push(source);
+    else for await (const chunk of source) chunks.push(Buffer.from(chunk));
+    const body = Buffer.concat(chunks);
+    const compressed = compress ? gzipSync(body, { level: 6 }) : body;
+    const sha256 = createHash("sha256").update(compressed).digest("hex");
+    await (client as OSS & { put: OSS["put"] }).put(objectKey, compressed, {
+      headers: {
+        "Content-Type": "application/gzip",
+        "x-oss-meta-sha256": sha256,
+      },
+    });
+    const head = await client.head(objectKey);
+    const metadata = Object.fromEntries(
+      Object.entries((head.res.headers || {}) as Record<string, string | undefined>).map(([key, value]) => [
+        key.toLowerCase(),
+        value,
+      ]),
+    );
+    if (metadata["x-oss-meta-sha256"] !== sha256 || Number(metadata["content-length"] || 0) !== compressed.byteLength)
+      throw new Error("Archive object verification failed");
+    return { sha256, byteSize: compressed.byteLength };
+  }
+
   const workDirectory = await fs.mkdtemp(`${tmpdir()}/appserver-archive-`);
   const archivePath = `${workDirectory}/archive.gz`;
   try {
