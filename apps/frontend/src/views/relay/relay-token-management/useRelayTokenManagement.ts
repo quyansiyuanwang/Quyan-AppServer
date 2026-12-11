@@ -624,7 +624,7 @@ export const useRelayTokenManagement = () => {
     name: '',
     token: '',
     channelId: '' as string,
-    expiresAt: null as Date | null,
+    expiresAt: null as string | Date | null,
     quotaLimit: null as number | null,
     originalQuotaWindowsEnabled: false,
     quotaWindowsEnabled: false,
@@ -1894,7 +1894,7 @@ export const useRelayTokenManagement = () => {
       name: configureCopy ? `${row.name || ''} (${i18ns.t('relay.cloneToken')})` : row.name || '',
       token: '',
       channelId: channelConfigs[0]?.channelId || '',
-      expiresAt: row.expiresAt ? new Date(row.expiresAt) : null,
+      expiresAt: row.expiresAt || null,
       quotaLimit: row.quotaLimit ?? null,
       originalQuotaWindowsEnabled: !configureCopy && quotaWindows.length > 0,
       quotaWindowsEnabled: quotaWindows.length > 0,
@@ -2320,14 +2320,15 @@ export const useRelayTokenManagement = () => {
   }
 
   const normalizeOptionalDateForSubmit = (
-    value: Date | null | undefined,
+    value: string | Date | null | undefined,
   ): string | null | undefined => {
-    if (!value) return undefined
+    if (value === undefined || value === null || value === '') return undefined
 
-    const timestamp = value.getTime()
+    const date = value instanceof Date ? value : new Date(value)
+    const timestamp = date.getTime()
     if (!Number.isFinite(timestamp) || timestamp <= 0) return null
 
-    return value.toISOString()
+    return date.toISOString()
   }
 
   const handleSave = async () => {
