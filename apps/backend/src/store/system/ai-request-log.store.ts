@@ -22,7 +22,10 @@ export interface AIRequestLogQuery {
   maxDurationMs?: number;
   bodyOmissionReason?: string;
 }
-export type AIRequestLogListItem = Omit<AIRequestLog, "requestBody" | "responseBody" | "attempts">;
+export type AIRequestLogListItem = Omit<
+  AIRequestLog,
+  "requestBody" | "responseBody" | "attempts" | "capacityDiagnostics"
+>;
 export type AIRequestLogMetadata = AIRequestLogListItem & { hasRequestBody: boolean; hasResponseBody: boolean };
 export type AIRequestLogPayload = Pick<
   AIRequestLog,
@@ -35,5 +38,7 @@ export interface AIRequestLogStore {
   findById(id: string): Promise<AIRequestLog | null>;
   findMetadata(id: string): Promise<AIRequestLogMetadata | null>;
   findPayload(id: string, side: AIRequestLogContentSide): Promise<AIRequestLogPayload | null>;
-  findAttempts(id: string): Promise<Pick<AIRequestLog, "attempts" | "attemptsTruncated"> | null>;
+  findAttempts(
+    id: string,
+  ): Promise<Pick<AIRequestLog, "attempts" | "attemptsTruncated" | "capacityDiagnostics"> | null>;
 }

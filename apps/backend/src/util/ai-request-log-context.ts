@@ -7,7 +7,11 @@ import {
   type AIRequestLogStage,
   type AIRequestLogOmissionReason,
 } from "@/constant/ai-request-log";
-import type { AIRequestLogAttemptDto } from "@/api/dto/relay/ai-request-log.dto";
+import type {
+  AIRequestLogAttemptDto,
+  AIRequestLogCapacityDiagnosticsDto,
+  AIRequestLogCapacitySnapshotDto,
+} from "@/api/dto/relay/ai-request-log.dto";
 import { auditUtf8Slice, safeAttemptDiagnostic } from "@/util/ai-request-log-payload";
 
 export interface AIRequestLogAuditContext {
@@ -28,6 +32,7 @@ export interface AIRequestLogAuditContext {
   executionPending?: boolean;
   attempts?: AIRequestLogAttemptDto[];
   attemptsTruncated?: boolean;
+  capacityDiagnostics?: AIRequestLogCapacityDiagnosticsDto;
 }
 const AI_REQUEST_LOG_CONTEXT_KEY = "aiRequestLogContext";
 const observers = new WeakMap<Response, () => void>();
@@ -115,6 +120,15 @@ export function recordAIRequestAttempt(
     attemptsTruncated: context.attemptsTruncated || truncated,
   });
 }
+export function recordAIRequestCapacity(
+  response: Response | undefined,
+  snapshot: AIRequestLogCapacitySnapshotDto,
+): void {
+  const context = getAIRequestLogContext(response);
+  if (!context) return;
+  const key = snapshot.scope === "process" ? "admission" : "relay";
+  setAIRequestLogContext(response, { capacityDiagnostics: { ...context.capacityDiagnostics, [key]: snapshot } });
+}
 export function recordAIRequestFailure(
   response: Response | undefined,
   error: unknown,
@@ -128,6 +142,10 @@ export function recordAIRequestFailure(
   let safeStage = stage ?? context.failureStage ?? "upstream";
   const key = descriptor?.messageKey ?? "";
   if (key.startsWith("relayToken.")) safeStage = "authentication";
+  else if (
+    /^relayProxy\.(aiCapacityExceeded|queueTimeout|concurrencyLimitExceeded|concurrencyBackendUnavailable)$/.test(key)
+  )
+    safeStage = "capacity";
   else if (/invalidJson|modelRequired|endpointPathRequired|unsupportedRequestPath/.test(key)) safeStage = "request";
   else if (/balance|quota|pricing|channel|modelNotIn/i.test(key) && safeStage !== "settlement") safeStage = "routing";
   else if (descriptor?.name === "ContentSafetyBlockedError") safeStage = "content-safety";

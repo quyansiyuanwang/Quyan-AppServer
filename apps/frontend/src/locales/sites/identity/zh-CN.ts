@@ -26,6 +26,7 @@ const zhCN = {
     termsOfService: '服务条款',
     deny: '拒绝',
     approve: '批准',
+    androidReturnHint: '批准后请返回 Quyan Android。若没有自动返回，可回到 App 重新登录。',
     invalidRequest: '无效的 OAuth 授权请求',
     loadFailed: '加载授权请求失败',
     submitFailed: '提交授权结果失败',

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { RelayConcurrencyService } from "@/services/relay/relay-concurrency.service";
 import { AIResourceService, aiResourceContext } from "@/services/infrastructure/ai-resource.service";
 import { RelayProxyService } from "@/services/relay/relay-proxy.service";
 import { env } from "@/config/env";
@@ -39,6 +40,58 @@ describe("RelayProxyService distributed concurrency", () => {
       {} as any,
       redis as any,
     );
+  });
+
+  it("records the observed image capacity on timeout without another Redis round trip", async () => {
+    redis.tryAcquireQueuedSemaphoreSlot.mockResolvedValue("wait");
+    redis.cancelSemaphoreQueueTicket.mockResolvedValue(2);
+    const observe = vi.fn();
+    const concurrency = new RelayConcurrencyService(redis as any);
+    await expect(
+      concurrency.acquire(
+        { userId: "user-1", scope: "image", maxConcurrency: 3, enableQueue: true, queueTimeout: 0, slotTtlSeconds: 30 },
+        observe,
+      ),
+    ).rejects.toMatchObject({ statusCode: 429 });
+    expect(redis.cancelSemaphoreQueueTicket).toHaveBeenCalledExactlyOnceWith(
+      expect.any(String),
+      7,
+      expect.any(String),
+      3,
+    );
+    expect(observe).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        scope: "relay-images",
+        result: "queue-timeout",
+        active: 2,
+        limit: 3,
+        timeoutMs: 0,
+        waitMs: expect.any(Number),
+      }),
+    );
+  });
+
+  it("reports an unavailable coordinator without fabricating a count", async () => {
+    redis.isRedisAvailable.mockReturnValue(false);
+    const observe = vi.fn();
+    const concurrency = new RelayConcurrencyService(redis as any);
+    await expect(
+      concurrency.acquire(
+        {
+          userId: "user-1",
+          scope: "default",
+          maxConcurrency: 3,
+          enableQueue: true,
+          queueTimeout: 30,
+          slotTtlSeconds: 30,
+        },
+        observe,
+      ),
+    ).rejects.toMatchObject({ messageKey: "relayProxy.concurrencyBackendUnavailable" });
+    expect(observe).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ scope: "relay-user", result: "backend-unavailable", active: null, waitMs: 0 }),
+    );
+    expect(redis.cancelSemaphoreQueueTicket).not.toHaveBeenCalled();
   });
 
   it("releases a Redis slot acquired concurrently with cancellation", async () => {

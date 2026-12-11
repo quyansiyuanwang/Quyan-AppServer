@@ -1,6 +1,8 @@
 import {
   createAiRequestLogControllerApi,
   AiRequestLogControllerList,
+  AiRequestLogControllerRelayRecords,
+  AiRequestLogControllerRelayRecord,
   AiRequestLogControllerContent,
   AiRequestLogControllerSearch,
   AiRequestLogControllerAttempts,
@@ -13,9 +15,17 @@ const options = (signal?: AbortSignal) => ({
   errorPresentation: 'local' as const,
   retry: false,
 })
+export type RelayRecordsFilters = (typeof AiRequestLogControllerRelayRecords)['query']
+type RelayRecordPath = (typeof AiRequestLogControllerRelayRecord)['path']
 export type AIRequestLogFilters = (typeof AiRequestLogControllerList)['query']
 export type AIRequestLogContentParams = (typeof AiRequestLogControllerContent)['query']
 export const aiRequestLogService = {
+  relayRecords: async (params: RelayRecordsFilters, signal?: AbortSignal) =>
+    (await api.relayRecords({ params }, options(signal))).data,
+  relayRecord: async (path: RelayRecordPath, signal?: AbortSignal) =>
+    (await api.relayRecord({ path }, options(signal))).data,
+  relayRecordRouteTrace: async (path: RelayRecordPath, signal?: AbortSignal) =>
+    (await api.relayRecordRouteTrace({ path }, options(signal))).data,
   list: async (params: AIRequestLogFilters, signal?: AbortSignal) =>
     (await api.list({ params }, options(signal))).data,
   metadata: async (id: string, signal?: AbortSignal) =>

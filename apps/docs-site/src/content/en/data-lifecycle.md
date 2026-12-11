@@ -103,7 +103,7 @@ After archival deletes database records, their space can remain available for da
 3. Start optimization, enter `OPTIMIZE`, and complete verification.
 4. Inspect maintenance history and wait for the queued task's result.
 
-Optimization can lock tables or consume substantial resources. It is a separate operation, not an automatic step after every archive. This page does not support optimizing AI request log or server log datasets. Server log archival instead removes corresponding local files after verification.
+Optimization includes every database table in data archival, including the AI request log table. Server logs are files rather than database tables and are not optimized here. Optimization can lock tables or consume substantial resources. It is a separate operation, not an automatic step after every archive. Check database disk space first and schedule the operation during off-peak hours where possible.
 
 ## Configure lifecycle IAM permissions
 

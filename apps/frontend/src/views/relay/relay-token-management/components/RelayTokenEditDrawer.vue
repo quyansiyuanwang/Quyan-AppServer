@@ -86,6 +86,7 @@
                 <el-date-picker
                   v-model="editForm.expiresAt"
                   type="datetime"
+                  value-format="YYYY-MM-DDTHH:mm:ss.SSSZ"
                   :placeholder="i18ns.t('accesskey.neverExpires')"
                   style="width: 100%"
                 />

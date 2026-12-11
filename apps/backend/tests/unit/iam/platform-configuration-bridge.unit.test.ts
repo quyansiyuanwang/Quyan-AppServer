@@ -18,9 +18,13 @@ import { AIResourceConfigService } from "@/services/infrastructure/ai-resource-c
 import { AI_RESOURCE_DEFAULTS } from "@/config/ai-resource-policy";
 import type { TypedRequest } from "@/types/express";
 const originalMode = env.security.iamAuthorizationMode;
+const originalSocialFrontendBaseUrl = env.auth.social.frontendBaseUrl;
+const originalAndroidAppLinkOrigin = env.auth.social.androidAppLinkOrigin;
 let service: ConfigService, iam: any, repo: any, permissions: any, audit: any, request: TypedRequest;
 beforeEach(() => {
   env.security.iamAuthorizationMode = "enforce";
+  env.auth.social.frontendBaseUrl = "https://auth.qysyw.test";
+  env.auth.social.androidAppLinkOrigin = "https://auth.qysyw.test";
   iam = {
     list: vi.fn().mockResolvedValue({ configs: { [CONFIG_KEYS.SMTP.HOST]: "mail" }, aiResourcesAllowed: false }),
     prepareUpdate: vi.fn().mockResolvedValue({ action: "quyan:system:UpdateConfigurations" }),
@@ -45,6 +49,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   env.security.iamAuthorizationMode = originalMode;
+  env.auth.social.frontendBaseUrl = originalSocialFrontendBaseUrl;
+  env.auth.social.androidAppLinkOrigin = originalAndroidAppLinkOrigin;
   AIResourceConfigService.getInstance().apply(structuredClone(AI_RESOURCE_DEFAULTS));
   vi.restoreAllMocks();
 });
@@ -262,6 +268,7 @@ it("preserves nested social credentials without widening a save and leaves inter
   );
   expect(social.github.clientSecret).toBe(SERVER_CONFIG_SECRET_PLACEHOLDER);
   expect(social.wechatOpen.appSecret).toBe(SERVER_CONFIG_SECRET_PLACEHOLDER);
+  expect(social.androidAppLinkOrigin).toBe("https://auth.qysyw.test");
   expect(setSocialAuthConfigBodySchema.safeParse(social).success).toBe(true);
   await service.setManagedConfiguration(
     {

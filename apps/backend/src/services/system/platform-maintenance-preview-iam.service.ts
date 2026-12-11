@@ -11,8 +11,12 @@ import { Permission } from "@quyan/shared";
 import { env } from "@/config/env";
 import { getLogger, LogCategory } from "@/util/logger";
 import type { TypedRequest } from "@/types/express";
-import { isMaintenanceDataset, platformMaintenanceDatasetArn } from "@/iam/resources/platform-maintenance-resources";
-import { DATA_MAINTENANCE_DATASETS } from "@/constant/data-maintenance-datasets";
+import {
+  isMaintenanceDataset,
+  isMaintenanceOptimizeDataset,
+  platformMaintenanceDatasetArn,
+} from "@/iam/resources/platform-maintenance-resources";
+import { DATA_MAINTENANCE_OPTIMIZE_DATASETS } from "@/constant/data-maintenance-datasets";
 export type MaintenancePreviewAction =
   | "quyan:system:data_maintenance:PreviewOptimize"
   | "quyan:system:data_maintenance:PreviewImport";
@@ -44,9 +48,9 @@ export class PlatformMaintenancePreviewIamService {
       ) ||
       !Array.isArray(datasets) ||
       !datasets.length ||
-      datasets.length > DATA_MAINTENANCE_DATASETS.length ||
-      datasets.some((d) => !isMaintenanceDataset(d)) ||
-      (action === "quyan:system:data_maintenance:PreviewImport" && datasets.length !== 1)
+      (action === "quyan:system:data_maintenance:PreviewOptimize"
+        ? datasets.length > DATA_MAINTENANCE_OPTIMIZE_DATASETS.length || !datasets.every(isMaintenanceOptimizeDataset)
+        : datasets.length !== 1 || !isMaintenanceDataset(datasets[0]))
     )
       throw iamAccountDenied();
     const principal = { ...identity },

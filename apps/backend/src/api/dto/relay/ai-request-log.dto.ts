@@ -1,3 +1,4 @@
+import type { AIRequestLogCapacityResult, AIRequestLogCapacityScope } from "@/constant/ai-request-log";
 import type { JsonValue } from "@prisma/client/runtime/library";
 import type {
   AIRequestLogOutcome,
@@ -98,7 +99,23 @@ export interface AIRequestLogAttemptDto {
   errorExcerpt: string | null;
   errorTruncated: boolean;
 }
+export interface AIRequestLogCapacitySnapshotDto {
+  scope: AIRequestLogCapacityScope;
+  result: AIRequestLogCapacityResult;
+  active: number | null;
+  limit: number;
+  waitMs: number;
+  timeoutMs: number;
+  queued?: number;
+  queueLimit?: number;
+  memoryPressure?: boolean;
+}
+export interface AIRequestLogCapacityDiagnosticsDto {
+  admission?: AIRequestLogCapacitySnapshotDto;
+  relay?: AIRequestLogCapacitySnapshotDto;
+}
 export interface AIRequestLogAttemptsPageDto {
+  capacityDiagnostics?: AIRequestLogCapacityDiagnosticsDto;
   items: AIRequestLogAttemptDto[];
   nextCursor: string | null;
   hasMore: boolean;

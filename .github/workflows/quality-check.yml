@@ -2,7 +2,7 @@ name: Quality Check
 
 on:
   pull_request:
-    branches: [master, staging]
+    branches: [dev, master, staging]
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
@@ -22,6 +22,10 @@ on:
         description: 'Check CLI'
         type: boolean
         default: true
+      check-client:
+        description: 'Check client'
+        type: boolean
+        default: true
 
 jobs:
   changes:
@@ -36,6 +40,7 @@ jobs:
       cli: ${{ steps.filter.outputs.cli }}
       shared: ${{ steps.filter.outputs.shared }}
       api: ${{ steps.filter.outputs.api }}
+      client: ${{ steps.filter.outputs.client }}
     steps:
       - uses: actions/checkout@v5
       - uses: dorny/paths-filter@v4
@@ -64,6 +69,13 @@ jobs:
               - 'scripts/cli-native.ts'
               - 'package.json'
               - 'pnpm-lock.yaml'
+            client:
+              - 'apps/client/**'
+              - '.github/workflows/quality-check.yml'
+              - 'scripts/client-android.ts'
+              - 'package.json'
+              - 'pnpm-lock.yaml'
+              - 'pnpm-workspace.yaml'
             shared:
               - 'packages/**'
               - '.github/workflows/quality-check.yml'
@@ -214,6 +226,37 @@ jobs:
           pnpm --filter @quyan/backend run openapi:generate
       - name: Check native CLI
         run: pnpm run check:cli:native
+
+  client-quality:
+    needs: changes
+    if: |
+      always() && (needs.changes.result != 'success' || (
+      !contains(github.event.pull_request.title, '[skip ci]') &&
+      !contains(github.event.pull_request.title, '[skip cicd]') &&
+      (github.event_name == 'workflow_dispatch' && inputs['check-client'] ||
+       github.event_name != 'workflow_dispatch' &&
+       (needs.changes.outputs.client == 'true' || needs.changes.outputs.shared == 'true'))))
+    runs-on: ubuntu-latest
+    steps:
+      - *require-change-detection
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Check client in parallel
+        run: pnpm run check:client
+      - name: Check native client
+        run: pnpm run type-check:client:native
 
   # Fixed names are emitted even when an unrelated change skips these jobs.
   # A job-level condition on a matrix runs before its check names expand.

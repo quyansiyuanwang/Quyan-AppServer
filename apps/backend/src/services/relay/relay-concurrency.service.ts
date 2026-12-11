@@ -1,3 +1,5 @@
+import type { AIRequestLogCapacitySnapshotDto } from "@/api/dto/relay/ai-request-log.dto";
+import type { AIRequestLogCapacityResult } from "@/constant/ai-request-log";
 import { getAIResourceConfig } from "@/services/infrastructure/ai-resource-config.service";
 import { aiResourceContext, aiAbortError } from "@/services/infrastructure/ai-resource.service";
 import { setTimeout as delay } from "node:timers/promises";
@@ -26,50 +28,66 @@ export class RelayConcurrencyService {
     return `relay:concurrency:${scope}:${resourceId}`;
   }
 
-  async acquire(params: AcquireConcurrencyParams): Promise<RelayConcurrencyLease> {
+  async acquire(
+    params: AcquireConcurrencyParams,
+    observe?: (snapshot: AIRequestLogCapacitySnapshotDto) => void,
+  ): Promise<RelayConcurrencyLease> {
     const { userId, scope, maxConcurrency, enableQueue, slotTtlSeconds } = params;
     const root = aiResourceContext.getStore();
     const signal = root?.signal;
-    if (signal?.aborted) throw aiAbortError();
     const queueTimeout = root
       ? Math.max(0, Math.min(params.queueTimeout, getAIResourceConfig().aiResources.queueTimeoutMs - root.waitedMs))
       : params.queueTimeout;
     const baseKey = RelayConcurrencyService.getConcurrencyKey(userId, scope);
     const ownerToken = `${userId}:${randomUUID()}`;
     const ttlMs = slotTtlSeconds * 1000;
-    if (!this.redis.isRedisAvailable())
-      throw new LockBackendUnavailableError("Relay concurrency coordination backend unavailable", undefined, {
+    let result: AIRequestLogCapacityResult = "backend-unavailable";
+    let active: number | null = null;
+    let ticket: number | null = null;
+    let queuedAt: number | undefined;
+    let policyWaitStartedAt: number | undefined;
+    const unavailable = () =>
+      new LockBackendUnavailableError("Relay concurrency coordination backend unavailable", undefined, {
         messageKey: "relayProxy.concurrencyBackendUnavailable",
       });
-
-    if (!enableQueue) {
-      const slotKey = await this.redis.acquireSemaphoreSlot(baseKey, maxConcurrency, ownerToken, ttlMs);
-      if (slotKey === null)
-        throw new LockBackendUnavailableError("Relay concurrency coordination backend unavailable", undefined, {
-          messageKey: "relayProxy.concurrencyBackendUnavailable",
-        });
-      if (slotKey === false)
-        throw new TooManyRequestsError("Too many concurrent requests to upstream", undefined, undefined, {
-          messageKey: "relayProxy.concurrencyLimitExceeded",
-        });
-      if (signal?.aborted) {
-        await this.redis.deleteIfValueMatches(slotKey, ownerToken);
-        throw aiAbortError();
-      }
-      return { key: baseKey, baseKey, slotKey, scope, source: "redis", ownerToken, ttlMs, ttlSeconds: slotTtlSeconds };
-    }
-
-    const waiterTtlMs = Math.max(queueTimeout + 1000, ttlMs);
-    const ticket = await this.redis.reserveSemaphoreQueueTicket(baseKey, ownerToken, waiterTtlMs);
-    if (ticket === null)
-      throw new LockBackendUnavailableError("Relay concurrency coordination backend unavailable", undefined, {
-        messageKey: "relayProxy.concurrencyBackendUnavailable",
-      });
-    const deadline = Date.now() + queueTimeout;
-    const startWaitTime = Date.now();
-    let waitLogged = false;
-    let acquired = false;
+    const lease = (slotKey: string): RelayConcurrencyLease => ({
+      key: baseKey,
+      baseKey,
+      slotKey,
+      scope,
+      source: "redis",
+      ownerToken,
+      ttlMs,
+      ttlSeconds: slotTtlSeconds,
+    });
     try {
+      if (signal?.aborted) throw aiAbortError();
+      if (!this.redis.isRedisAvailable()) throw unavailable();
+      if (!enableQueue) {
+        const slotKey = await this.redis.acquireSemaphoreSlot(baseKey, maxConcurrency, ownerToken, ttlMs);
+        if (slotKey === null) throw unavailable();
+        if (slotKey === false) {
+          result = "limit-exceeded";
+          active = maxConcurrency;
+          throw new TooManyRequestsError("Too many concurrent requests to upstream", undefined, undefined, {
+            messageKey: "relayProxy.concurrencyLimitExceeded",
+          });
+        }
+        if (signal?.aborted) {
+          await this.redis.deleteIfValueMatches(slotKey, ownerToken);
+          throw aiAbortError();
+        }
+        result = "admitted";
+        return lease(slotKey);
+      }
+
+      const waiterTtlMs = Math.max(queueTimeout + 1000, ttlMs);
+      ticket = await this.redis.reserveSemaphoreQueueTicket(baseKey, ownerToken, waiterTtlMs);
+      if (ticket === null) throw unavailable();
+      queuedAt = performance.now();
+      policyWaitStartedAt = Date.now();
+      const deadline = policyWaitStartedAt + queueTimeout;
+      let waitLogged = false;
       while (true) {
         if (signal?.aborted) throw aiAbortError();
         const slotKey = await this.redis.tryAcquireQueuedSemaphoreSlot(
@@ -79,40 +97,31 @@ export class RelayConcurrencyService {
           ttlMs,
           ticket,
         );
-        if (slotKey === null) {
-          await this.redis.cancelSemaphoreQueueTicket(baseKey, ticket, ownerToken).catch(() => null);
-          throw new LockBackendUnavailableError("Relay concurrency coordination backend unavailable", undefined, {
-            messageKey: "relayProxy.concurrencyBackendUnavailable",
-          });
-        }
+        if (slotKey === null) throw unavailable();
         if (slotKey !== "wait" && slotKey !== "stale") {
           if (signal?.aborted) {
             await this.redis.deleteIfValueMatches(slotKey, ownerToken);
             throw aiAbortError();
           }
-          const waitTime = Date.now() - startWaitTime;
+          const waitTime = Math.round(performance.now() - queuedAt);
           if (waitTime > 1000)
             logger.info("Concurrency slot acquired after waiting", {
               userId,
               scope,
               waitTimeMs: waitTime,
-              waitTimeSec: `${(waitTime / 1000).toFixed(1)}s`,
               maxConcurrency,
             });
-          acquired = true;
-          return {
-            key: baseKey,
-            baseKey,
-            slotKey,
-            scope,
-            source: "redis",
-            ownerToken,
-            ttlMs,
-            ttlSeconds: slotTtlSeconds,
-          };
+          result = "admitted";
+          return lease(slotKey);
         }
-        if (slotKey === "stale") {
-          await this.redis.cancelSemaphoreQueueTicket(baseKey, ticket, ownerToken).catch(() => null);
+        if (slotKey === "stale" || Date.now() >= deadline) {
+          result = "queue-timeout";
+          logger.warn("Request queue timeout", {
+            userId,
+            scope,
+            waitTimeMs: Math.round(performance.now() - queuedAt),
+            maxConcurrency,
+          });
           throw new TooManyRequestsError("Request queue timeout waiting for upstream slot", undefined, undefined, {
             messageKey: "relayProxy.queueTimeout",
           });
@@ -123,32 +132,35 @@ export class RelayConcurrencyService {
             scope,
             maxConcurrency,
             queueTimeoutMs: queueTimeout,
-            baseKey,
-            ticket,
           });
           waitLogged = true;
         }
-        if (Date.now() >= deadline) {
-          const waitTime = Date.now() - startWaitTime;
-          await this.redis.cancelSemaphoreQueueTicket(baseKey, ticket, ownerToken).catch(() => null);
-          logger.warn("Request queue timeout", {
-            userId,
-            scope,
-            waitTimeMs: waitTime,
-            waitTimeSec: `${(waitTime / 1000).toFixed(1)}s`,
-            maxConcurrency,
-            baseKey,
-            ticket,
-          });
-          throw new TooManyRequestsError("Request queue timeout waiting for upstream slot", undefined, undefined, {
-            messageKey: "relayProxy.queueTimeout",
-          });
-        }
         await delay(100, undefined, { signal });
       }
+    } catch (error) {
+      if ((error as Error)?.name === "AbortError") result = "aborted";
+      throw error;
     } finally {
-      if (root) root.waitedMs += Date.now() - startWaitTime;
-      if (!acquired) await this.redis.cancelSemaphoreQueueTicket(baseKey, ticket, ownerToken).catch(() => null);
+      const waitMs = queuedAt === undefined ? 0 : Math.round(performance.now() - queuedAt);
+      if (root && policyWaitStartedAt !== undefined) root.waitedMs += Date.now() - policyWaitStartedAt;
+      if (ticket !== null && result !== "admitted") {
+        if (observe && result === "queue-timeout") {
+          // Reuse the cancellation EVAL: never issue a second Redis request to measure occupancy.
+          active = await this.redis
+            .cancelSemaphoreQueueTicket(baseKey, ticket, ownerToken, maxConcurrency)
+            .catch(() => null);
+        } else {
+          await this.redis.cancelSemaphoreQueueTicket(baseKey, ticket, ownerToken).catch(() => null);
+        }
+      }
+      observe?.({
+        scope: scope === "image" ? "relay-images" : "relay-user",
+        result,
+        active,
+        limit: maxConcurrency,
+        waitMs,
+        timeoutMs: enableQueue ? queueTimeout : 0,
+      });
     }
   }
 

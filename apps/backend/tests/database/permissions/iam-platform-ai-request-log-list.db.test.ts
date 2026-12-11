@@ -69,6 +69,8 @@ const query = (extra: Partial<AIRequestLogQuery> = {}): AIRequestLogQuery => ({
   page: 1,
   pageSize: 2,
   requestId: prefix,
+  startDate: new Date("2019-12-31T12:00:00Z"),
+  endDate: new Date("2020-01-01T12:00:00Z"),
   ...extra,
 });
 async function bind(effect: "Allow" | "Deny", selectedAction: string, resource = "*") {
@@ -160,8 +162,8 @@ describe("AI log collection resource authorization and SQL predicates", () => {
       ipAddress: "127.0.0.1",
       minDurationMs: 200,
       maxDurationMs: 300,
-      startDate: new Date("2019-12-31"),
-      endDate: new Date("2020-01-02"),
+      startDate: new Date("2019-12-31T12:00:00Z"),
+      endDate: new Date("2020-01-01T12:00:00Z"),
       truncated: false,
       bodyOmissionReason: "not-recorded",
     });
@@ -258,7 +260,7 @@ describe("AI log collection resource authorization and SQL predicates", () => {
     const original = repo.hydrate.bind(repo);
     vi.spyOn(repo, "hydrate").mockImplementation(async (targets) => {
       const result = await original(targets);
-      await create(9, { createTime: new Date("2019-01-01") });
+      await create(9, { createTime: new Date("2019-12-31T23:59:00Z") });
       return result;
     });
     await expect(service.list(query(), request())).rejects.toMatchObject({ statusCode: 403 });

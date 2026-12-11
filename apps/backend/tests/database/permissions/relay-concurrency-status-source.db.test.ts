@@ -75,6 +75,18 @@ describe("confirmed persisted concurrency source", () => {
     } while (cursor !== "0");
     expect(found.size).toBe(501);
   });
+  it("observes shared occupancy atomically with FIFO cancellation, without releasing occupied slots", async () => {
+    const prefix = `relay:concurrency:default:${actor}`;
+    await write(`${prefix}:slot:1`);
+    await write(`${prefix}:slot:3`);
+    const ticket = await redis.reserveSemaphoreQueueTicket(prefix, "fixture-waiter", 60_000);
+    expect(ticket).toBe(1);
+    keys.push(`${prefix}:queue:tail`, `${prefix}:queue:serving`, `${prefix}:queue:waiter:1`);
+    expect(await redis.cancelSemaphoreQueueTicket(prefix, ticket!, "fixture-waiter", 3)).toBe(2);
+    expect(await redis.tryAcquireQueuedSemaphoreSlot(prefix, 3, "fixture-waiter", 60_000, ticket!)).toBe("stale");
+    expect(await repository.ttl(`${prefix}:slot:1`)).toBeGreaterThan(0);
+    expect(await repository.ttl(`${prefix}:slot:3`)).toBeGreaterThan(0);
+  });
   it("keeps configuration reads pure and protects the exact configuration revision", async () => {
     await prisma.relayConfig.deleteMany();
     const empty = await repository.configurationTarget();

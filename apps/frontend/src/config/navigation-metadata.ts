@@ -63,12 +63,13 @@ const relayMenu = group(
     item('relayChannelHealth', 'nav.relayChannelHealth', 'Monitor', [
       Permission.RELAY_CHANNEL_HEALTH_READ,
     ]),
-    item('relayRequestDiagnostics', 'nav.relayRequestDiagnostics', 'DataAnalysis', [
-      Permission.RELAY_REQUEST_DIAGNOSTICS_READ,
-    ]),
-    item('relayAIRequestLogs', 'nav.relayAIRequestLogs', 'Document', [
-      Permission.RELAY_AI_REQUEST_LOG_READ,
-    ]),
+    item(
+      'relayAIRequestLogs',
+      'nav.relayAIRequestLogs',
+      'Document',
+      [Permission.RELAY_AI_REQUEST_LOG_READ, Permission.RELAY_REQUEST_DIAGNOSTICS_READ],
+      'any',
+    ),
     item('relayChannelProbes', 'nav.relayChannelProbes', 'Monitor', [
       Permission.RELAY_CHANNEL_PROBE_READ,
     ]),

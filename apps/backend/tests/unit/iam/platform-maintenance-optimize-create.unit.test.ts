@@ -79,14 +79,18 @@ describe("maintenance optimize task creation", () => {
     expect(await platformMaintenanceOptimizeBatchResourceResolver({ request, principal })).toEqual([
       "acs:platform:*:platform:maintenance-dataset/api_logs",
     ]);
+    request.body = { datasets: ["ai_request_logs"], confirmation: "OPTIMIZE" };
+    expect(await platformMaintenanceOptimizeBatchResourceResolver({ request, principal })).toEqual([
+      "acs:platform:*:platform:maintenance-dataset/ai_request_logs",
+    ]);
     request.body.confirmation = "OTHER";
     expect(await platformMaintenanceOptimizeBatchResourceResolver({ request, principal })).toBeUndefined();
   });
   it("uses server action and trusted snapshots for every dataset with reusable final recheck", async () => {
-    const guard = (await service.prepare(["api_logs", "business_logs", "api_logs"], request))!;
+    const guard = (await service.prepare(["api_logs", "business_logs", "ai_request_logs", "api_logs"], request))!;
     expect(guard).toMatchObject({
       action: "quyan:system:data_maintenance:CreateOptimizeRun",
-      datasets: ["api_logs", "business_logs"],
+      datasets: ["api_logs", "business_logs", "ai_request_logs"],
       users: { targetUserId: "actor" },
     });
     expect(iam.authorizeMany).toHaveBeenCalledWith(
@@ -95,6 +99,7 @@ describe("maintenance optimize task creation", () => {
         resources: [
           "acs:platform:*:platform:maintenance-dataset/api_logs",
           "acs:platform:*:platform:maintenance-dataset/business_logs",
+          "acs:platform:*:platform:maintenance-dataset/ai_request_logs",
         ],
       }),
     );
@@ -106,7 +111,7 @@ describe("maintenance optimize task creation", () => {
     await expect(service.prepare(["api_logs", "business_logs"], request)).rejects.toMatchObject({ statusCode: 403 });
     iam.authorizeMany.mockResolvedValue([]);
     await expect(service.prepare(["api_logs"], request)).rejects.toMatchObject({ statusCode: 403 });
-    for (const targets of [[], ["invalid"], ["server_logs"], ["ai_request_logs"]])
+    for (const targets of [[], ["invalid"], ["server_logs"]])
       await expect(service.prepare(targets, request)).rejects.toMatchObject({ statusCode: 403 });
     request.oauthAccessToken = { id: "fixture" } as any;
     await expect(service.prepare(["api_logs"], request)).rejects.toMatchObject({ statusCode: 403 });

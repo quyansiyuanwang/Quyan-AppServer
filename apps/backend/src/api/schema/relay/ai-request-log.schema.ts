@@ -1,6 +1,8 @@
 import { z } from "zod";
 import {
   AI_REQUEST_LOG_LIMITS,
+  AI_REQUEST_LOG_CAPACITY_RESULTS,
+  AI_REQUEST_LOG_CAPACITY_SCOPES,
   AI_REQUEST_LOG_OUTCOMES,
   AI_REQUEST_LOG_STAGES,
   AI_REQUEST_LOG_OMISSION_REASONS,
@@ -74,3 +76,20 @@ export const aiRequestLogSearchQuerySchema = z.object({
   pageSize,
 });
 export const aiRequestLogAttemptsQuerySchema = z.object({ cursor, pageSize });
+
+const capacityInteger = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+const capacitySnapshotSchema = z.object({
+  scope: z.enum(AI_REQUEST_LOG_CAPACITY_SCOPES),
+  result: z.enum(AI_REQUEST_LOG_CAPACITY_RESULTS),
+  active: capacityInteger.nullable(),
+  limit: capacityInteger,
+  waitMs: capacityInteger,
+  timeoutMs: capacityInteger,
+  queued: capacityInteger.optional(),
+  queueLimit: capacityInteger.optional(),
+  memoryPressure: z.boolean().optional(),
+});
+export const aiRequestLogCapacitySchema = z.object({
+  admission: capacitySnapshotSchema.optional(),
+  relay: capacitySnapshotSchema.optional(),
+});
