@@ -1,9 +1,28 @@
-import type { PrismaClient } from "@prisma/client";
+import type { OAuthClient, PrismaClient } from "@prisma/client";
 import { getLogger, LogCategory } from "@/util/logger";
 import { SYSTEM_OAUTH_CLIENTS, androidAppLinkRedirectUri } from "@/constant/system-oauth-clients";
 import { ConfigService } from "@/services/system/config.service";
 
 const logger = getLogger("OAuthClientBootstrap", LogCategory.APPLICATION);
+
+type SystemClientDefinition = (typeof SYSTEM_OAUTH_CLIENTS)[keyof typeof SYSTEM_OAUTH_CLIENTS];
+
+/**
+ * Stored rows are only repaired by `pnpm run db:seed:system-clients`, so drift must
+ * be reported loudly: a stale `grantTypes` array silently disables device login
+ * even though the client still looks healthy.
+ */
+export function clientDrift(client: OAuthClient, expected: SystemClientDefinition): string[] {
+  const drift: string[] = [];
+  if (client.clientType !== "public") drift.push("clientType");
+  if (!client.isSystemClient) drift.push("isSystemClient");
+  if (client.reviewStatus !== "approved") drift.push("reviewStatus");
+  const granted = Array.isArray(client.grantTypes) ? (client.grantTypes as unknown[]) : [];
+  if (!expected.grantTypes.every((grant) => granted.includes(grant))) drift.push("grantTypes");
+  const scopes = Array.isArray(client.scopes) ? (client.scopes as unknown[]) : [];
+  if (!expected.scopes.every((scope) => scopes.includes(scope))) drift.push("scopes");
+  return drift;
+}
 
 /**
  * 系统 OAuth 客户端启动验证服务
@@ -27,9 +46,8 @@ export class OAuthClientBootstrapService {
    */
   async verifySystemClients(): Promise<void> {
     const socialConfig = await ConfigService.getInstance().getSocialAuthConfig();
-    for (const [entry, clientId] of Object.entries(SYSTEM_OAUTH_CLIENTS).map(
-      ([key, value]) => [key, value.clientId] as const,
-    )) {
+    for (const [entry, expected] of Object.entries(SYSTEM_OAUTH_CLIENTS)) {
+      const { clientId } = expected;
       const client = await this.prisma.oAuthClient.findUnique({
         where: { clientId },
       });
@@ -47,10 +65,11 @@ export class OAuthClientBootstrapService {
       } else if (entry === "ANDROID") {
         logger.warn(`Android App Link is not configured for ${clientId}; device-code login remains available`);
       }
-      if (!client.isSystemClient) {
-        logger.warn(`OAuth 客户端 ${clientId} 未标记为系统客户端`);
-      } else if (client.reviewStatus !== "approved") {
-        logger.warn(`系统客户端 ${clientId} 状态为 ${client.reviewStatus}，应为 'approved'`);
+      const drift = clientDrift(client, expected);
+      if (drift.length > 0) {
+        logger.error(
+          `系统 OAuth 客户端 ${clientId} 与代码定义不一致: ${drift.join(", ")}. 请运行 'pnpm run db:seed:system-clients' 修复。`,
+        );
       } else {
         logger.info(`系统 OAuth 客户端 ${clientId} 验证通过`);
       }
