@@ -78,7 +78,12 @@ export class RelayChannelCatalogReadRepository {
             const ids = frontier.slice(offset, offset + limit);
             ids.forEach((id) => seen.add(id));
             const batch = await tx.relayChannel.findMany({
-              where: { id: { in: ids }, status: RELAY_CHANNEL_STATUS.ENABLED, providerServiceEnabled: true },
+              // A scoped model-mapping inspection may contain a channel that was
+              // removed from supply after the token was saved. Keep the active
+              // record in the authorized snapshot so the old mapping can be
+              // opened and repaired. Capability resolution still excludes it
+              // from executable routes.
+              where: { id: { in: ids }, status: RELAY_CHANNEL_STATUS.ENABLED },
               select: metadataSelect,
               orderBy: { id: "asc" },
             });
