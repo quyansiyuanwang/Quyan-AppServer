@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AIRequestLogService } from "@/services/relay/ai-request-log.service";
-import { setAIRequestLogContext } from "@/util/ai-request-log-context";
+import { recordAIRequestCapacity, recordAIRequestFailure, setAIRequestLogContext } from "@/util/ai-request-log-context";
 
 describe("AIRequestLogService", () => {
   const repository = {
@@ -149,6 +149,49 @@ describe("AIRequestLogService", () => {
     await service.logRequest(req, res, "unsafe");
     expect(repository.create.mock.calls[0][0]).toMatchObject({ bodyOmissionReason: "invalid-body" });
     expect(repository.create.mock.calls[0][0]).not.toHaveProperty("requestBody");
+  });
+  it("persists only request-scoped capacity snapshots and returns them through diagnostic details", async () => {
+    const service = new ServiceCtor(repository);
+    const res = createResponse();
+    res.statusCode = 429;
+    setAIRequestLogContext(res, { requestId: "queue-failure" });
+    const admission = {
+      scope: "process",
+      active: 3,
+      limit: 3,
+      waitMs: 42,
+      timeoutMs: 100,
+      result: "admitted",
+    } as const;
+    const relay = {
+      scope: "relay-user",
+      active: 2,
+      limit: 2,
+      waitMs: 58,
+      timeoutMs: 58,
+      result: "queue-timeout",
+    } as const;
+    recordAIRequestCapacity(res, admission);
+    recordAIRequestCapacity(res, relay);
+    recordAIRequestFailure(res, { messageKey: "relayProxy.queueTimeout", message: "fixture upstream private data" });
+    await service.logRequest(createRequest({}), res);
+    expect(repository.create).toHaveBeenCalledOnce();
+    const input = repository.create.mock.calls[0][0];
+    expect(input).toMatchObject({
+      outcome: "failed",
+      failureStage: "capacity",
+      errorCode: "relayProxy.queueTimeout",
+      capacityDiagnostics: { admission, relay },
+    });
+    expect(JSON.stringify(input)).not.toContain("fixture upstream private data");
+    repository.findAttempts.mockResolvedValue({
+      attempts: null,
+      attemptsTruncated: false,
+      capacityDiagnostics: { ...input.capacityDiagnostics, privateData: "must not be returned" },
+    });
+    expect((await service.attempts("log-1", {})).capacityDiagnostics).toEqual({ admission, relay });
+    repository.findAttempts.mockResolvedValueOnce({ attempts: null, capacityDiagnostics: null });
+    expect((await service.attempts("log-2", {})).capacityDiagnostics).toBeUndefined();
   });
   it("creates once and serializes failure updates that race initial insertion", async () => {
     let finish: () => void = () => {};

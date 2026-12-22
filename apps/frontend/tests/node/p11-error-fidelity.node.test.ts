@@ -213,15 +213,38 @@ function stripCommentsAndStrings(text: string): string {
   return out
 }
 
+function masksGlobalFetch(code: string): boolean {
+  const functionParameter = /function\s+\w+\s*\([^)]*\bfetch\b/.test(code)
+  const arrowParameter = /\([^)]*\bfetch\b[^)]*\)\s*=>/.test(code)
+  const localBinding = /\b(?:const|let|var)\s+fetch\s*=/.test(code)
+  return functionParameter || arrowParameter || localBinding
+}
+
+function hasRawEgress(code: string): boolean {
+  const fetchCall = /\bfetch\s*\(/
+  if (!masksGlobalFetch(code)) return RAW_EGRESS_PATTERNS.some((pattern) => pattern.test(code))
+  const withoutShadowedFetch = code.replace(fetchCall, 'shadowedCall(')
+  return RAW_EGRESS_PATTERNS.filter((pattern) => pattern !== fetchCall).some((pattern) =>
+    pattern.test(withoutShadowedFetch),
+  )
+}
+
 /** 含原生出口点的源文件（不含注释与字符串字面量中的假阳性）。 */
 function rawEgressFiles(): string[] {
-  return sourceFiles.filter((file) => {
-    const code = stripCommentsAndStrings(readFileSync(file, 'utf8'))
-    return RAW_EGRESS_PATTERNS.some((pattern) => pattern.test(code))
-  })
+  return sourceFiles.filter((file) =>
+    hasRawEgress(stripCommentsAndStrings(readFileSync(file, 'utf8'))),
+  )
 }
 
 describe('P11 frontend error fidelity', () => {
+  it('does not treat a locally shadowed fetch callback as a raw network egress', () => {
+    expect(hasRawEgress('function useList(fetch: Fetcher) { return fetch({ page: 1 }) }')).toBe(
+      false,
+    )
+    expect(hasRawEgress('const fetch = makeClient(); fetch({ page: 1 })')).toBe(false)
+    expect(hasRawEgress('window.fetch("/v1/private")')).toBe(true)
+  })
+
   it('hands the caught error to the shared helper in every user-facing notice', () => {
     const offenders: string[] = []
 

@@ -182,11 +182,26 @@ function buildAuthCenterConfig(
   };
 }
 
+function resolveAndroidAppLinkOrigin(source: EnvSnapshot, frontendBaseUrl: string): string {
+  const configured = String(source.ANDROID_APP_LINK_ORIGIN || "").trim();
+  if (configured) return configured;
+  if (!frontendBaseUrl) return "";
+  let frontendUrl: URL;
+  try {
+    frontendUrl = new URL(frontendBaseUrl);
+  } catch {
+    throw new Error("FRONTEND_BASE_URL must be an absolute URL");
+  }
+  return frontendUrl.protocol === "https:" ? frontendUrl.origin : "";
+}
+
 function buildSocialConfig(source: EnvSnapshot, runtime: { isProduction: boolean; rootDomain: string }) {
+  const frontendBaseUrl = String(
+    source.FRONTEND_BASE_URL || (runtime.isProduction ? `https://auth.${runtime.rootDomain}` : ""),
+  ).trim();
   return {
-    frontendBaseUrl: String(
-      source.FRONTEND_BASE_URL || (runtime.isProduction ? `https://auth.${runtime.rootDomain}` : ""),
-    ).trim(),
+    frontendBaseUrl,
+    androidAppLinkOrigin: resolveAndroidAppLinkOrigin(source, frontendBaseUrl),
     github: {
       enabled: source.GITHUB_OAUTH_ENABLED === "true",
       clientId: String(source.GITHUB_OAUTH_CLIENT_ID || "").trim(),

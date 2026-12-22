@@ -49,6 +49,7 @@ export interface OAuthAuthorizationStore {
   issueTokenPairFromAuthorizationCode(params: {
     authorizationCodeId: string;
     tokenPair: OAuthTokenPairCreateInput;
+    deviceName?: string;
   }): Promise<void>;
   findAccessTokenByHash(tokenHash: string): Promise<OAuthAccessTokenWithClient | null>;
   touchAccessTokenLastUsed(id: string, lastUsedAt: Date): Promise<void>;

@@ -23,6 +23,7 @@ export const AI_REQUEST_LOG_STAGES = [
   "authentication",
   "request",
   "routing",
+  "capacity",
   "upstream",
   "content-safety",
   "settlement",
@@ -39,3 +40,15 @@ export type AIRequestLogOutcome = (typeof AI_REQUEST_LOG_OUTCOMES)[number];
 export type AIRequestLogStage = (typeof AI_REQUEST_LOG_STAGES)[number];
 export type AIRequestLogAuthState = (typeof AI_REQUEST_LOG_AUTH_STATES)[number];
 export type AIRequestLogOmissionReason = (typeof AI_REQUEST_LOG_OMISSION_REASONS)[number];
+
+export const AI_REQUEST_LOG_CAPACITY_RESULTS = [
+  "admitted",
+  "queue-full",
+  "queue-timeout",
+  "limit-exceeded",
+  "backend-unavailable",
+  "aborted",
+] as const;
+export const AI_REQUEST_LOG_CAPACITY_SCOPES = ["process", "relay-user", "relay-images"] as const;
+export type AIRequestLogCapacityResult = (typeof AI_REQUEST_LOG_CAPACITY_RESULTS)[number];
+export type AIRequestLogCapacityScope = (typeof AI_REQUEST_LOG_CAPACITY_SCOPES)[number];

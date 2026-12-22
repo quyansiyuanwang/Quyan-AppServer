@@ -10,7 +10,8 @@ AppServerMonorepo/
 │   ├── backend/           # @quyan/backend    Express + Prisma + TSOA API 服务
 │   ├── frontend/          # @quyan/frontend   Vue 3 + Element Plus 管理面板
 │   ├── docs-site/         # @quyan/docs-site   Vue 3 文档站点
-│   └── cli-native/        # quyan             Rust + Ratatui native CLI
+│   ├── cli-native/        # quyan             Rust + Ratatui native CLI
+│   └── client/            # @quyan/client     Tauri 2 + Vue 3 + Rust Android/desktop GUI
 ├── packages/              # 共享包（配置、工具等）
 ├── integrations/server-sdk/
 │                           # Git submodule：面向接入方的 SDK、模板与 Demo
@@ -43,7 +44,7 @@ AppServerMonorepo/
 | Redis           | 7.x                      | 后端缓存、限流与会话                         |
 | mkcert（可选）  | —                        | 仅 `pnpm run dev` / `dev:domains` 多域名 HTTPS 需要 |
 
-Rust 工具链仅在开发或打包原生 CLI（`apps/cli-native`）时需要。`pnpm run doctor` 会逐项检查以上依赖并就缺失项给出可直接复制的修复命令。
+Rust 工具链在开发或打包原生 CLI（`apps/cli-native`）及 Tauri 图形客户端（`apps/client`）时需要。`pnpm run doctor` 会逐项检查以上依赖并就缺失项给出可直接复制的修复命令。
 
 ## 快速开始
 
@@ -125,6 +126,8 @@ pnpm run dev:backend      # 只启动后端
 pnpm run dev:frontend     # 只启动前端
 pnpm run dev:docs         # 启动文档站点
 pnpm run dev:cli          # 启动 Quyan CLI
+pnpm run dev:client       # 启动客户端 WebView 开发页
+pnpm run dev:client:tauri # 启动 Tauri 客户端
 ```
 
 只启动单个应用时，前端 dev 会按需生成被忽略的 `src/client` API 客户端（`pnpm run ensure:openapi-client`），后端仍需要 `apps/backend/.env`。
@@ -136,6 +139,8 @@ pnpm run build:backend    # 只构建后端
 pnpm run build:frontend   # 只构建前端
 pnpm run build:docs       # 只构建文档站点
 pnpm run build:cli:native # 构建 Rust 原生 CLI
+pnpm run build:client     # 构建客户端前端
+pnpm run build:client:android # 构建 Android debug APK（aarch64）
 pnpm run build            # 后端与前端并行构建（文档站使用空出的构建槽）
 pnpm run build:full       # 先生成 OpenAPI，再并行构建所有应用
 pnpm run build:full:production # production 版完整构建

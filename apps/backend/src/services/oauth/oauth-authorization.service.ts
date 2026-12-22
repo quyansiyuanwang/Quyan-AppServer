@@ -17,6 +17,7 @@ import { oauthScopeService } from "@/services/oauth/oauth-scope.service";
 import { OAuthProtocolError } from "./oauth-protocol-error";
 import { OAuthDeviceService } from "./oauth-device.service";
 import { DEVICE_LOGIN_POLICY } from "./device-login-policy";
+import { SYSTEM_OAUTH_CLIENTS } from "@/constant/system-oauth-clients";
 export { OAuthProtocolError } from "./oauth-protocol-error";
 
 const AUTHORIZATION_CODE_TTL_SECONDS = 5 * 60;
@@ -180,6 +181,17 @@ export class OAuthAuthorizationService {
     );
 
     const scopes = this.readJsonStringArray(authorizationCode.scopes);
+    if (client.clientId === SYSTEM_OAUTH_CLIENTS.ANDROID.clientId) {
+      const deviceService = OAuthDeviceService.getInstance();
+      const effectiveScopes = await deviceService.effectiveScopes(authorizationCode.userId, scopes, client);
+      const { response, pair } = deviceService.createDeviceTokenPair(client, authorizationCode.userId, effectiveScopes);
+      await this.repository.issueTokenPairFromAuthorizationCode({
+        authorizationCodeId: authorizationCode.id,
+        tokenPair: pair,
+        deviceName: client.name,
+      });
+      return response;
+    }
     const tokenPair = this.buildTokenPair(client, authorizationCode.userId, scopes);
     await this.repository.issueTokenPairFromAuthorizationCode({
       authorizationCodeId: authorizationCode.id,
@@ -283,6 +295,10 @@ export class OAuthAuthorizationService {
 
   private validateAuthorizationRequest(client: OAuthClient, query: OAuthAuthorizeQueryDto): void {
     this.ensureGrantTypeEnabled(client, "authorization_code");
+    if (client.clientId === SYSTEM_OAUTH_CLIENTS.ANDROID.clientId && query.code_challenge_method !== "S256")
+      throw new BadRequestError("Android PKCE requires S256", undefined, {
+        messageKey: "oauth.pkceS256Required",
+      });
 
     const redirectUri = query.redirect_uri.trim();
     const allowedRedirectUris = this.readJsonStringArray(client.redirectUris);

@@ -195,6 +195,7 @@ const ElTooltipStub = defineComponent({
 })
 const ElDatePickerStub = defineComponent({
   name: 'ElDatePicker',
+  props: { valueFormat: { type: String, default: '' } },
   template: '<input class="date-picker-stub" />',
 })
 const ElEmptyStub = defineComponent({ name: 'ElEmpty', template: '<div class="empty-stub"></div>' })
@@ -511,6 +512,30 @@ describe('RelayTokenManagementView', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('initializes ordered channel drag after switching routing modes while the drawer is open', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+
+    vm.openEditDialog(
+      createRelayTokenFixture({
+        routingMode: 'automatic-pool',
+        automaticProxyPoolChannelId: 'channel-pool',
+        channelConfigs: [],
+      }),
+    )
+    await flushPromises()
+    expect(sortableInstancesMock).toHaveLength(0)
+
+    vm.editForm.routingMode = 'ordered'
+    await flushPromises()
+
+    expect(sortableInstancesMock.some((sortable) => sortable.element.classList.contains('channel-config-list'))).toBe(
+      true,
+    )
+    wrapper.unmount()
   })
 
   it('persists configurable desktop token columns and applies their display order', async () => {
@@ -1271,6 +1296,45 @@ describe('RelayTokenManagementView', () => {
     const renderedText = wrapper.text()
     expect(renderedText).toContain('6.25 曲 / 12.5 曲 / 天')
     expect(renderedText).toContain('4 请求次数 / 3 请求次数 / 天')
+  })
+
+  it('submits the datetime picker ISO value when creating a token', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+
+    vm.openCreateDialog()
+    await flushPromises()
+    expect(wrapper.findComponent(ElDatePickerStub).props('valueFormat')).toBe(
+      'YYYY-MM-DDTHH:mm:ss.SSSZ',
+    )
+    vm.editForm.channelConfigs = [{ channelId: 'channel-primary', priority: 0 }]
+    vm.editForm.channelId = 'channel-primary'
+    vm.editForm.expiresAt = '2030-01-02T03:04:05.000Z'
+    await vm.handleSave()
+    await flushPromises()
+
+    expect(createRelayTokenMock).toHaveBeenCalledWith(
+      expect.objectContaining({ expiresAt: '2030-01-02T03:04:05.000Z' }),
+    )
+    expect(messageErrorMock).not.toHaveBeenCalled()
+  })
+
+  it('normalizes a Date value when editing a token', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+
+    await vm.openEditDialog(createRelayTokenFixture({ expiresAt: '2030-01-02T03:04:05.000Z' }))
+    vm.editForm.expiresAt = new Date('2030-01-03T04:05:06.000Z') as any
+    await vm.handleSave()
+    await flushPromises()
+
+    expect(updateTokenMock).toHaveBeenCalledWith(
+      relayToken.id,
+      expect.objectContaining({ expiresAt: '2030-01-03T04:05:06.000Z' }),
+    )
+    expect(messageErrorMock).not.toHaveBeenCalled()
   })
 
   it('submits default wildcard failover rules when creating a token', async () => {

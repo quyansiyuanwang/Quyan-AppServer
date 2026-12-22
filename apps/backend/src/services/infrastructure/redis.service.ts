@@ -770,11 +770,19 @@ export class RedisService {
   /**
    * Cancel a reserved FIFO queue ticket so subsequent waiters can continue.
    */
+  public async cancelSemaphoreQueueTicket(baseKey: string, ticket: number, ownerToken: string): Promise<boolean | null>;
   public async cancelSemaphoreQueueTicket(
     baseKey: string,
     ticket: number,
     ownerToken: string,
-  ): Promise<boolean | null> {
+    observedLimit: number,
+  ): Promise<number | null>;
+  public async cancelSemaphoreQueueTicket(
+    baseKey: string,
+    ticket: number,
+    ownerToken: string,
+    observedLimit?: number,
+  ): Promise<number | boolean | null> {
     return this.executeWithCircuit("cancelSemaphoreQueueTicket", null, async () => {
       const script = `
         local servingKey = KEYS[1]
@@ -782,6 +790,8 @@ export class RedisService {
         local waiterKey = KEYS[3]
         local waiterPrefix = ARGV[1]
         local ownerToken = ARGV[2]
+        local slotPrefix = ARGV[3]
+        local observedLimit = tonumber(ARGV[4])
 
         local serving = tonumber(redis.call('get', servingKey) or '1')
         local tail = tonumber(redis.call('get', tailKey) or '0')
@@ -795,6 +805,13 @@ export class RedisService {
         end
         redis.call('set', servingKey, serving)
 
+        if observedLimit > 0 then
+          local occupied = 0
+          for i = 1, observedLimit do
+            occupied = occupied + redis.call('exists', slotPrefix .. i)
+          end
+          return occupied
+        end
         return 1
       `;
 
@@ -806,9 +823,11 @@ export class RedisService {
         `${baseKey}:queue:waiter:${Math.max(1, Math.floor(ticket))}`,
         `${baseKey}:queue:waiter:`,
         ownerToken,
+        `${baseKey}:slot:`,
+        String(observedLimit === undefined ? 0 : Math.max(1, Math.floor(observedLimit))),
       );
 
-      return Number(result) === 1;
+      return observedLimit === undefined ? Number(result) === 1 : Number(result);
     });
   }
 

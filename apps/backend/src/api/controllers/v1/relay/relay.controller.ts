@@ -676,6 +676,7 @@ export class RelayController extends Controller {
     );
   }
 
+  /** @deprecated Use the AI request logs relay-records API. */
   @Get("request-diagnostics")
   @Security("jwt", ["relay:usage:read"])
   @Response<ErrorResponse>(HttpStatusCode.Unauthorized, "Authentication required")
@@ -714,6 +715,7 @@ export class RelayController extends Controller {
     );
   }
 
+  /** @deprecated Use the token-scoped AI request logs route-trace API. */
   @Get("request-diagnostics/{requestId}/route-trace")
   @Security("jwt", ["relay:usage:read"])
   @Response<ErrorResponse>(HttpStatusCode.Unauthorized, "Authentication required")

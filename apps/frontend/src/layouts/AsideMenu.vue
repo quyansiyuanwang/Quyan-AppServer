@@ -1198,18 +1198,13 @@ const overviewSections = computed<OverviewSection[]>(() => {
           visible: can(Permission.RELAY_CHANNEL_HEALTH_READ),
         },
         {
-          key: 'relayRequestDiagnostics',
-          label: i18ns.t('nav.relayRequestDiagnostics'),
-          icon: Monitor,
-          route: 'relayRequestDiagnostics',
-          visible: can(Permission.RELAY_REQUEST_DIAGNOSTICS_READ),
-        },
-        {
           key: 'relayAIRequestLogs',
           label: i18ns.t('nav.relayAIRequestLogs'),
           icon: Document,
           route: 'relayAIRequestLogs',
-          visible: can(Permission.RELAY_AI_REQUEST_LOG_READ),
+          visible:
+            can(Permission.RELAY_AI_REQUEST_LOG_READ) ||
+            can(Permission.RELAY_REQUEST_DIAGNOSTICS_READ),
         },
         {
           key: 'relayChannelProbes',

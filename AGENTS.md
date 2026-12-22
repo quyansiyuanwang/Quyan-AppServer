@@ -30,7 +30,8 @@ AppServerMonorepo/
 │   ├── backend/           # @quyan/backend    Express + Prisma + TSOA (port 10001)
 │   ├── frontend/          # @quyan/frontend   Vue 3 + Element Plus + Vite (port 5173)
 │   ├── docs-site/         # @quyan/docs-site  Vue 3 文档站点
-│   └── cli-native/        # quyan            Rust + Ratatui CLI
+│   ├── cli-native/        # quyan            Rust + Ratatui CLI
+│   └── client/            # @quyan/client    Tauri 2 + Vue 3 + Rust Android/desktop GUI
 ├── packages/
 │   ├── shared/            # @quyan/shared     前后端共享类型与常量（权限、错误码等）
 │   └── appserver-mcp/     # @quyan/mcp        AI 代理 stdio MCP
@@ -57,11 +58,15 @@ pnpm run dev:frontend            # 只启动前端
 pnpm run dev:backend             # 只启动后端
 pnpm run dev:docs                # 启动文档站点
 pnpm run dev:cli                 # 启动 Quyan CLI
+pnpm run dev:client              # 启动客户端 WebView 开发页
+pnpm run dev:client:tauri        # 启动 Tauri 客户端
 pnpm run build                   # 构建所有项目
 pnpm run build:backend           # 只构建后端
 pnpm run build:frontend          # 只构建前端
 pnpm run build:docs              # 只构建文档站点
 pnpm run build:cli:native        # 构建 Rust 原生 CLI
+pnpm run build:client            # 构建客户端前端
+pnpm run build:client:android    # 构建 Android debug APK（aarch64）
 pnpm run openapi:gen:all         # 完整 OpenAPI 生成流水线
 pnpm run test                    # 运行 backend 与 frontend 测试
 pnpm run lint                    # 运行所有 lint
@@ -85,6 +90,8 @@ pnpm --filter @quyan/backend build      # 后端构建
 pnpm --filter @quyan/frontend dev       # 前端 dev
 pnpm --filter @quyan/frontend build     # 前端构建
 pnpm --filter @quyan/docs-site dev      # 文档站点 dev
+pnpm --filter @quyan/client dev         # 客户端 WebView dev
+pnpm --filter @quyan/client tauri dev   # Tauri 客户端 dev
 cargo run --manifest-path apps/cli-native/Cargo.toml # CLI dev
 ```
 
@@ -237,6 +244,7 @@ pnpm run openapi:gen:all          # 完整流水线
 | [14-domain-deployment.md](./docs/development/14-domain-deployment.md)       | 多域名、Cookie、CORS 与部署边界                      |
 | [15-cli.md](./docs/development/15-cli.md)                                   | Quyan CLI 架构、凭证边界与验证                       |
 | [16-local-development.md](./docs/development/16-local-development.md)       | 本地启动模式、免特权 localhost 与故障排查            |
+| [17-client.md](./docs/development/17-client.md)                             | Tauri 图形客户端：Android 登录、凭证、请求与发布边界 |
 
 各项目的 CLAUDE.md/AGENTS.md 位于：
 

@@ -85,6 +85,11 @@ describe("maintenance dataset preview authorization", () => {
       "acs:platform:*:platform:maintenance-dataset/api_logs",
       "acs:platform:*:platform:maintenance-dataset/business_logs",
     ]);
+    request.body = { datasets: ["api_logs", "ai_request_logs"] };
+    expect(await platformMaintenanceDatasetBatchResourceResolver({ request, principal })).toEqual([
+      "acs:platform:*:platform:maintenance-dataset/api_logs",
+      "acs:platform:*:platform:maintenance-dataset/ai_request_logs",
+    ]);
     request.body = { datasets: ["api_logs", "invalid"] };
     expect(await platformMaintenanceDatasetBatchResourceResolver({ request, principal })).toBeUndefined();
     expect(await platformMaintenanceDatasetResourceResolver({ request, principal })).toBe(
@@ -94,12 +99,22 @@ describe("maintenance dataset preview authorization", () => {
     expect(await platformMaintenanceDatasetResourceResolver({ request, principal })).toBeUndefined();
   });
   it("requires all dataset grants, deduplicates targets and invokes reads once", async () => {
+    expect(await service.read(action, ["api_logs", "ai_request_logs"], request, read)).toEqual({ totalRows: 2 });
+    expect(iam.authorizeMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        action,
+        resources: [
+          "acs:platform:*:platform:maintenance-dataset/api_logs",
+          "acs:platform:*:platform:maintenance-dataset/ai_request_logs",
+        ],
+      }),
+    );
     expect(await service.read(action, ["api_logs", "api_logs"], request, read)).toEqual({ totalRows: 2 });
     expect(iam.authorizeMany).toHaveBeenCalledWith(
       expect.objectContaining({ action, resources: ["acs:platform:*:platform:maintenance-dataset/api_logs"] }),
     );
-    expect(read).toHaveBeenCalledTimes(1);
-    expect(repo.recheck).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(repo.recheck).toHaveBeenCalledTimes(4);
   });
   it("does not call the read when any dataset is denied or decisions are incomplete", async () => {
     iam.authorizeMany.mockResolvedValue([allow, deny]);
@@ -113,8 +128,11 @@ describe("maintenance dataset preview authorization", () => {
     expect(read).not.toHaveBeenCalled();
   });
   it("rejects unsupported datasets, actions, malformed identity and multi-dataset import", async () => {
-    for (const datasets of [[], ["*"], ["ai_request_logs"], ["server_logs"], ["api_logs/foreign"]])
+    for (const datasets of [[], ["*"], ["server_logs"], ["api_logs/foreign"]])
       await expect(service.read(action, datasets, request, read)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(
+      service.read("quyan:system:data_maintenance:PreviewImport", ["ai_request_logs"], request, read),
+    ).rejects.toMatchObject({ statusCode: 403 });
     await expect(
       service.read("quyan:system:data_maintenance:PreviewImport", ["api_logs", "business_logs"], request, read),
     ).rejects.toMatchObject({ statusCode: 403 });

@@ -4868,13 +4868,20 @@ const iamBaseActionDefinitions: readonly IamActionDefinition[] = Object.freeze([
     {
       operation: 'ListRequestDiagnostics',
       accessLevel: 'List',
-      route: 'GET /v1/relay/request-diagnostics',
+      routes: [
+        'GET /v1/relay/request-diagnostics',
+        'GET /v1/relay/ai-request-logs/relay-records',
+        'GET /v1/relay/ai-request-logs/relay-records/{relayTokenId}/{requestId}',
+      ],
       permission: Permission.RELAY_REQUEST_DIAGNOSTICS_READ,
     },
     {
       operation: 'GetRequestRouteTrace',
       accessLevel: 'Read',
-      route: 'GET /v1/relay/request-diagnostics/{requestId}/route-trace',
+      routes: [
+        'GET /v1/relay/request-diagnostics/{requestId}/route-trace',
+        'GET /v1/relay/ai-request-logs/relay-records/{relayTokenId}/{requestId}/route-trace',
+      ],
       permission: Permission.RELAY_REQUEST_ROUTE_TRACE_READ,
     },
   ].map(
@@ -4884,7 +4891,7 @@ const iamBaseActionDefinitions: readonly IamActionDefinition[] = Object.freeze([
       operation: definition.operation,
       accessLevel: definition.accessLevel as IamActionDefinition['accessLevel'],
       resourceTypes: ['platform/relay-request'],
-      apiRoutes: [definition.route],
+      apiRoutes: definition.routes,
       ...(definition.operation === 'GetRequestRouteTrace'
         ? {
             requiredActions: ['quyan:relay:ListRequestDiagnostics'],
@@ -4904,7 +4911,10 @@ const iamBaseActionDefinitions: readonly IamActionDefinition[] = Object.freeze([
     operation: 'ReadChannelPoolMetadata',
     accessLevel: 'Read',
     resourceTypes: ['platform/relay-channel'],
-    apiRoutes: ['GET /v1/relay/request-diagnostics/{requestId}/route-trace'],
+    apiRoutes: [
+      'GET /v1/relay/request-diagnostics/{requestId}/route-trace',
+      'GET /v1/relay/ai-request-logs/relay-records/{relayTokenId}/{requestId}/route-trace',
+    ],
     conditionKeys: [...IAM_GLOBAL_CONDITION_KEYS],
     sensitive: true,
     authorizationStage: 'declared',

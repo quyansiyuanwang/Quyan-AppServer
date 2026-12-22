@@ -467,6 +467,8 @@ const emoji = {
     socialAuthTitle: '🔗 🔑 🧰',
     socAuthFrontendBaseUrl: '🌐 📇 🆔',
     socAuthFrontendBaseUrlHelp: '🔗 🔑 📞 ⚠️ 🔀  🆔  📇 ↩️ ❓ 👇 📧  🎯',
+    socAuthAndroidAppLinkOrigin: '🤖 🔗 🌐',
+    socAuthAndroidAppLinkOriginHelp: '🤖 🔐 ↩️ 🔒 🌐 🔗',
     socAuthQrLoginEnabled: '🟢 📱 🔑',
     socAuthQrLoginEnabledHelp: '📱 🔑 = 👤 📸 📱 🛅 🔑',
     socAuthStateTtlSeconds: '🔗 🎲 ⏱️(🔑)',

@@ -41,24 +41,6 @@ vi.mock("@/services/infrastructure/object-storage-client", () => ({
 }));
 
 vi.mock("@/store/system/observability.repository", () => ({
-  DATA_MAINTENANCE_DATASETS: [
-    "api_logs",
-    "business_logs",
-    "notification_logs",
-    "track_events",
-    "heatmap_points",
-    "relay_usages",
-    "monthly_pass_usages",
-  ],
-  DATA_MAINTENANCE_TABLES: {
-    api_logs: "api_logs",
-    business_logs: "business_logs",
-    notification_logs: "notification_logs",
-    track_events: "track_events",
-    heatmap_points: "heatmap_points",
-    relay_usages: "relay_usages",
-    monthly_pass_usages: "monthly_pass_usages",
-  },
   ObservabilityRepository: { getInstance: vi.fn() },
 }));
 
@@ -94,6 +76,47 @@ function archive(rows: unknown[]): Buffer {
 }
 
 describe("DataMaintenanceService", () => {
+  it("allows archived database tables in optimization while excluding file logs", async () => {
+    const repository = {
+      getMaintenanceTableStats: vi.fn().mockResolvedValue({
+        dataset: "ai_request_logs",
+        tableName: "ai_request_logs",
+        rowCount: 42,
+        dataBytes: 1024,
+        indexBytes: 512,
+      }),
+    };
+    const service = new (DataMaintenanceService as any)(repository) as DataMaintenanceService;
+
+    await expect(service.optimizePreview(["ai_request_logs"])).resolves.toMatchObject({
+      items: [{ dataset: "ai_request_logs", tableName: "ai_request_logs", executable: true }],
+      totalRows: 42,
+      totalBytes: 1536,
+    });
+    await expect(service.optimizePreview(["server_logs"])).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it("executes a queued optimization for the AI request log table", async () => {
+    const repository = {
+      getMaintenanceRun: vi.fn().mockResolvedValue({
+        runStatus: "queued",
+        operation: "optimize",
+        tableNames: ["ai_request_logs"],
+      }),
+      optimizeTable: vi.fn().mockResolvedValue(undefined),
+      updateMaintenanceRun: vi.fn().mockResolvedValue(undefined),
+    };
+    const service = new (DataMaintenanceService as any)(repository) as DataMaintenanceService;
+
+    await service.processRun("fixture-run");
+
+    expect(repository.optimizeTable).toHaveBeenCalledExactlyOnceWith("ai_request_logs");
+    expect(repository.updateMaintenanceRun).toHaveBeenLastCalledWith(
+      "fixture-run",
+      expect.objectContaining({ runStatus: "completed", result: { completedTables: 1 } }),
+    );
+  });
+
   it("previews gzip NDJSON and counts duplicate IDs", async () => {
     const delegate = {
       findMany: vi.fn().mockResolvedValue([{ id: "existing" }]),

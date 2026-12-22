@@ -234,7 +234,7 @@ pnpm --filter @quyan/backend pm2:rebuild
 
 ## 增加独立 AI Relay 节点
 
-需要让用户手动切换 AI Base URL、同时复用现有令牌和额度时，使用[独立 Relay 节点部署手册](./17-relay-node-deployment.md)。旧 API 和默认 AI 域名不变，不做自动分流。
+需要让用户手动切换 AI Base URL、同时复用现有令牌和额度时，使用[独立 Relay 节点部署手册](./18-relay-node-deployment.md)。旧 API 和默认 AI 域名不变，不做自动分流。
 
 ## 环境变量
 
@@ -319,6 +319,7 @@ WEBAUTHN_ALLOWED_ORIGINS=
 # 旧版单 Origin 配置；新部署请使用 WEBAUTHN_ALLOWED_ORIGINS。
 WEBAUTHN_ORIGIN=
 FRONTEND_BASE_URL=
+ANDROID_APP_LINK_ORIGIN=
 AUTH_CENTER_ISSUER=
 
 # 登录密码传输加密（生产必须提供匹配的 3072+ 位密钥对，不得复用 JWT/Auth Center 密钥）

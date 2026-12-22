@@ -154,6 +154,8 @@ CLI 或第三方客户端应打开认证站的 `/oauth/authorize`，完成登录
 
 OAuth 客户端通过 `OAuthClient` 模型管理，需要审核（`reviewStatus`）才能上线。
 
+官方 Android 客户端使用 `quyan-android`，强制 Authorization Code + S256 PKCE；回调地址由 `ANDROID_APP_LINK_ORIGIN` 或管理后台的 Android App Link 配置派生为 `/oauth/android/callback`。授权码兑换和设备码兑换都创建同一种设备会话，因此网站「已登录设备」可以统一查看和撤销。未配置 App Link 时仍可使用设备码登录。
+
 ## RAM (Resource Access Management)
 
 支持子账户体系：

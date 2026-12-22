@@ -84,6 +84,7 @@ export interface SocialAuthWechatConfigDto {
 
 export interface SocialAuthConfigDto {
   frontendBaseUrl: string;
+  androidAppLinkOrigin: string;
   qrLoginEnabled: boolean;
   stateTtlSeconds: number;
   qrLoginTtlSeconds: number;
@@ -149,6 +150,7 @@ export interface SetCaptchaConfigDto {
 
 export interface SetSocialAuthConfigDto {
   frontendBaseUrl: string;
+  androidAppLinkOrigin: string;
   qrLoginEnabled: boolean;
   stateTtlSeconds: number;
   qrLoginTtlSeconds: number;
