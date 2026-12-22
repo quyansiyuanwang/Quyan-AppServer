@@ -1,3 +1,4 @@
+import { boundedDiagnosticsIds, RELAY_DIAGNOSTICS_BUDGET } from "@/util/relay/relay-diagnostics-query";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/config/database";
 import { IAM_AUTHORIZATION_LIMITS } from "@/iam/authorization-limits";
@@ -40,12 +41,32 @@ export type RelayRequestReadQuery = {
   startDate?: string;
   endDate?: string;
 };
+export function relayDiagnosticsCandidateIds(startDate: Date, endDate: Date) {
+  return boundedDiagnosticsIds(
+    (take) =>
+      prisma.relayLogicalRequest.findMany({
+        where: { createTime: { gte: startDate, lte: endDate } },
+        select: { id: true },
+        orderBy: [{ createTime: "desc" }, { id: "desc" }],
+        take,
+      }),
+    RELAY_DIAGNOSTICS_BUDGET.metadataRows,
+  );
+}
 export class PlatformRelayRequestReadRepository {
   private static instance: PlatformRelayRequestReadRepository;
   static getInstance() {
     return (this.instance ??= new PlatformRelayRequestReadRepository());
   }
+  private readonly candidates = new WeakMap<RelayRequestReadQuery, Promise<string[]>>();
   async scan(query: RelayRequestReadQuery, after?: string) {
+    if (!query.startDate || !query.endDate) throw iamAccountDenied();
+    const candidates =
+      (after ? this.candidates.get(query) : undefined) ??
+      relayDiagnosticsCandidateIds(new Date(query.startDate), new Date(query.endDate));
+    this.candidates.set(query, candidates);
+    const ids = await candidates;
+    if (!ids.length) return [];
     const attempt: Prisma.RelayUsageWhereInput | undefined =
       query.outcome === "success"
         ? { statusCode: { gte: 200, lt: 400 } }
@@ -56,7 +77,7 @@ export class PlatformRelayRequestReadRepository {
             : undefined;
     return prisma.relayLogicalRequest.findMany({
       where: {
-        ...(after ? { id: { gt: after } } : {}),
+        id: { in: ids, gt: after },
         ...(query.requestId ? { requestId: { contains: query.requestId } } : {}),
         ...(query.startDate || query.endDate
           ? {
@@ -87,7 +108,15 @@ export class PlatformRelayRequestReadRepository {
       take: IAM_AUTHORIZATION_LIMITS.resourcesPerRequest,
     });
   }
-  async traceTarget(requestId: string) {
+  async traceTarget(requestId: string, relayTokenId?: string) {
+    if (relayTokenId) {
+      const target = await prisma.relayLogicalRequest.findUnique({
+        where: { relayTokenId_requestId: { relayTokenId, requestId } },
+        select: targetSelect,
+      });
+      if (!target || target.requestId !== requestId || target.relayTokenId !== relayTokenId) throw iamAccountDenied();
+      return target;
+    }
     let rows = await prisma.relayLogicalRequest.findMany({
       where: { requestId, tokenAttributions: { some: { depth: 0, status: 1 } } },
       select: targetSelect,

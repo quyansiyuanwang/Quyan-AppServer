@@ -9,6 +9,7 @@ const orderedModulePaths = [
   './support-assistant.doc.ts',
   './debug-tools.doc.ts',
   './quyan-cli.doc.ts',
+  './quyan-android.doc.ts',
   './script-manager.doc.ts',
 ] as const
 

@@ -20,10 +20,12 @@ import { getLogger, LogCategory } from "@/util/logger";
 import { createObjectStorageClient } from "@/services/infrastructure/object-storage-client";
 import {
   DATA_MAINTENANCE_DATASETS,
+  DATA_MAINTENANCE_OPTIMIZE_DATASETS,
   DATA_MAINTENANCE_TABLES,
-  ObservabilityRepository,
   type DataMaintenanceDataset,
-} from "@/store/system/observability.repository";
+  type DataMaintenanceOptimizeDataset,
+} from "@/constant/data-maintenance-datasets";
+import { ObservabilityRepository } from "@/store/system/observability.repository";
 
 const logger = getLogger("DataMaintenanceService", LogCategory.SYSTEM);
 const MAX_DECOMPRESSED_BYTES = 512 * 1024 * 1024;
@@ -40,6 +42,13 @@ const modelMeta = new Map(
 
 function assertDataset(value: string): asserts value is DataMaintenanceDataset {
   if (!(DATA_MAINTENANCE_DATASETS as readonly string[]).includes(value))
+    throw new BadRequestError(`Unsupported maintenance dataset: ${value}`, undefined, {
+      messageKey: "dataMaintenance.unsupportedDataset",
+    });
+}
+
+function assertOptimizeDataset(value: string): asserts value is DataMaintenanceOptimizeDataset {
+  if (!(DATA_MAINTENANCE_OPTIMIZE_DATASETS as readonly string[]).includes(value))
     throw new BadRequestError(`Unsupported maintenance dataset: ${value}`, undefined, {
       messageKey: "dataMaintenance.unsupportedDataset",
     });
@@ -186,7 +195,7 @@ export class DataMaintenanceService {
 
   public async optimizePreview(datasets: string[]) {
     const normalized = [...new Set(datasets)].map((value) => {
-      assertDataset(value);
+      assertOptimizeDataset(value);
       return value;
     });
     const items = await Promise.all(normalized.map((dataset) => this.repository.getMaintenanceTableStats(dataset)));
@@ -451,9 +460,7 @@ export class DataMaintenanceService {
         const tables = Array.isArray(run.tableNames) ? run.tableNames.map(String) : [];
         let completed = 0;
         for (const table of tables) {
-          const dataset = (Object.keys(DATA_MAINTENANCE_TABLES) as DataMaintenanceDataset[]).find(
-            (key) => DATA_MAINTENANCE_TABLES[key] === table,
-          );
+          const dataset = DATA_MAINTENANCE_OPTIMIZE_DATASETS.find((key) => DATA_MAINTENANCE_TABLES[key] === table);
           if (!dataset)
             throw new BadRequestError("Invalid optimize table", undefined, {
               messageKey: "dataMaintenance.invalidOptimizeTable",

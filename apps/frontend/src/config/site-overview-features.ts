@@ -129,8 +129,15 @@ export const siteOverviewFeatures: readonly SiteOverviewFeature[] = [
     managementAi,
     'healthy-channels',
   ),
-  feature('relayRequestDiagnostics', 'nav.relayRequestDiagnostics', DataAnalysis, managementAi),
-  feature('relayAIRequestLogs', 'nav.relayAIRequestLogs', Document, managementAi),
+  feature(
+    'relayAIRequestLogs',
+    'nav.relayAIRequestLogs',
+    Document,
+    managementAi,
+    undefined,
+    [Permission.RELAY_AI_REQUEST_LOG_READ, Permission.RELAY_REQUEST_DIAGNOSTICS_READ],
+    'any',
+  ),
   feature('relayChannelProbes', 'nav.relayChannelProbes', Monitor, managementAi),
   feature('upstreamStatus', 'nav.upstreamStatus', Connection, managementAi),
 

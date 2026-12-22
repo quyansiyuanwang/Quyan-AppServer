@@ -17,6 +17,33 @@ afterEach(() => {
   vi.useRealTimers();
 });
 describe("AI resource admission", () => {
+  it("reports admission, queue saturation, actual wait time and memory-pressure timeout", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
+    let rss = 0;
+    const service = create({ AI_QUEUE_TIMEOUT_MS: "20" }, () => rss);
+    const observation = vi.fn();
+    const lease = await service.acquire(undefined, observation);
+    expect(observation).toHaveBeenLastCalledWith(
+      expect.objectContaining({ result: "admitted", active: 1, limit: 1, waitMs: 0 }),
+    );
+    const pending = service.acquire(undefined, observation);
+    await expect(service.acquire(undefined, observation)).rejects.toMatchObject({ statusCode: 429 });
+    expect(observation).toHaveBeenLastCalledWith(
+      expect.objectContaining({ result: "queue-full", queued: 1, queueLimit: 1 }),
+    );
+    await vi.advanceTimersByTimeAsync(7);
+    lease.release();
+    (await pending).release();
+    expect(observation).toHaveBeenLastCalledWith(expect.objectContaining({ result: "admitted", waitMs: 7 }));
+    rss = 600 * 1024 * 1024;
+    service.sample();
+    const timedOut = expect(service.acquire(undefined, observation)).rejects.toMatchObject({ statusCode: 429 });
+    await vi.advanceTimersByTimeAsync(21);
+    await timedOut;
+    expect(observation).toHaveBeenLastCalledWith(
+      expect.objectContaining({ result: "queue-timeout", memoryPressure: true, active: 0, waitMs: 20, timeoutMs: 20 }),
+    );
+  });
   it("honors larger active budgets in actual admission and allows zero waiters", async () => {
     const service = create({ AI_MAX_ACTIVE_REQUESTS: "8", AI_MAX_QUEUED_REQUESTS: "0" });
     const leases = await Promise.all(Array.from({ length: 8 }, () => service.acquire()));

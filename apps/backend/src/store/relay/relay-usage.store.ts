@@ -99,5 +99,9 @@ export interface RelayUsageStore {
     startDate?: Date;
     endDate?: Date;
   }): Promise<{ total: number; records: Array<any> }>;
-  findRequestRouteTrace(requestId: string): Promise<{ requestId: string; relayUsages: Array<any> } | null>;
+  findRequestRouteTrace(
+    requestId: string,
+    relayTokenId?: string,
+    withChannels?: boolean,
+  ): Promise<{ requestId: string; relayUsages: Array<any> } | null>;
 }

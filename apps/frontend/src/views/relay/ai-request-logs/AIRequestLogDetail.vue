@@ -158,6 +158,11 @@
       @inspect="inspect"
       @expand="expand"
     />
+    <RelayRequestAttempts
+      v-if="canReadAttempts && metadata.relayTokenId"
+      :relay-token-id="metadata.relayTokenId"
+      :request-id="metadata.requestId"
+    />
     <section ref="attemptsPanel" class="attempts-panel">
       <header>
         <h3>{{ i18ns.t('aiRequestLogs.attempts') }}</h3>
@@ -173,6 +178,10 @@
         >
       </header>
       <p v-if="!canReadAttempts">{{ i18ns.t('aiRequestLogs.attemptsPermission') }}</p>
+      <AIRequestCapacityDiagnostics
+        v-if="attemptsResult"
+        :snapshot="attemptsResult.capacityDiagnostics"
+      />
       <el-alert v-if="attemptsError" type="error" :closable="false">{{ attemptsError }}</el-alert>
       <el-alert v-if="attemptsResult?.truncated" type="warning" :closable="false">{{
         i18ns.t('aiRequestLogs.attemptTruncated')
@@ -220,6 +229,8 @@ import { aiRequestLogService } from '@/service/aiRequestLogService'
 import { i18ns } from '@/locales'
 import { getErrorMessage } from '@/utils/error-utils'
 import AIRequestLogReader from './AIRequestLogReader.vue'
+import AIRequestCapacityDiagnostics from './AIRequestCapacityDiagnostics.vue'
+import RelayRequestAttempts from './RelayRequestAttempts.vue'
 import {
   authLabel,
   formatBytes,

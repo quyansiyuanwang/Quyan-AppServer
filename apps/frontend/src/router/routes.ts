@@ -1102,15 +1102,19 @@ export const routes = [
           },
           {
             path: 'diagnostics/requests',
-            name: 'relayRequestDiagnostics',
-            component: lazyFeatureView('relay', 'RelayRequestDiagnosticsView.vue'),
-            meta: { permission: Permission.RELAY_REQUEST_DIAGNOSTICS_READ },
+            alias: '/relay/request-diagnostics',
+            redirect: { name: 'relayAIRequestLogs', query: { tab: 'relay' } },
           },
           {
             path: 'diagnostics/ai-request-logs',
             name: 'relayAIRequestLogs',
             component: lazyFeatureView('relay', 'AIRequestLogsView.vue'),
-            meta: { permission: Permission.RELAY_AI_REQUEST_LOG_READ },
+            meta: {
+              anyPermissions: [
+                Permission.RELAY_AI_REQUEST_LOG_READ,
+                Permission.RELAY_REQUEST_DIAGNOSTICS_READ,
+              ],
+            },
           },
           {
             path: 'channels/probes',

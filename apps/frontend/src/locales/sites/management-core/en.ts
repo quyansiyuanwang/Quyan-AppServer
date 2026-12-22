@@ -498,6 +498,9 @@ const en = {
     socialAuthTitle: 'Social Login Settings',
     socAuthFrontendBaseUrl: 'Frontend Base URL',
     socAuthFrontendBaseUrlHelp: 'Public frontend URL for OAuth redirects, e.g. https://example.com',
+    socAuthAndroidAppLinkOrigin: 'Android App Link Origin',
+    socAuthAndroidAppLinkOriginHelp:
+      'HTTPS origin used for the Android login callback. The callback path is /oauth/android/callback. Leave empty to allow device-code login only.',
     socAuthQrLoginEnabled: 'Enable QR Login',
     socAuthQrLoginEnabledHelp: 'Allow users to scan a QR code from a first-party app to log in',
     socAuthStateTtlSeconds: 'OAuth State TTL (seconds)',

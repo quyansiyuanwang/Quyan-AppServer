@@ -30,6 +30,28 @@ pub(crate) struct DeviceLoginSession {
     pub api_base: String,
     pub deadline: tokio::time::Instant,
 }
+
+/// OAuth endpoints answer with `{ error, error_description }`, while wrapped
+/// business errors answer with `{ code, message, error }` where `error` carries
+/// server-internal diagnostics. Surface the protocol error, but only the
+/// user-facing `message` of an envelope.
+fn describe_failure(status: reqwest::StatusCode, body: &Value) -> String {
+    if body.get("code").is_none() {
+        if let Some(error) = body.get("error").and_then(Value::as_str) {
+            return match body.get("error_description").and_then(Value::as_str) {
+                Some(description) if !description.trim().is_empty() => {
+                    format!("HTTP {status}: {error} ({description})")
+                }
+                _ => format!("HTTP {status}: {error}"),
+            };
+        }
+    }
+    match body.get("message").and_then(Value::as_str) {
+        Some(message) if !message.trim().is_empty() => format!("HTTP {status}: {message}"),
+        _ => format!("HTTP {status}"),
+    }
+}
+
 pub(crate) async fn begin_device_login(api_base: &str) -> Result<DeviceLoginSession> {
     crate::core::endpoints::validate_endpoint(api_base)?;
     let response = reqwest::Client::builder()
@@ -47,13 +69,15 @@ pub(crate) async fn begin_device_login(api_base: &str) -> Result<DeviceLoginSess
         ])
         .send()
         .await?;
+    let status = response.status();
+    let body: Value = response.json().await.unwrap_or(Value::Null);
     ensure!(
-        response.status().is_success(),
-        "Device sign-in could not be started (HTTP {})",
-        response.status()
+        status.is_success(),
+        "Device sign-in could not be started ({})",
+        describe_failure(status, &body)
     );
     let authorization: crate::generated::types::OAuthDeviceAuthorizationResponseDto =
-        response.json().await?;
+        serde_json::from_value(body).context("Invalid device authorization response")?;
     ensure!(
         authorization.expires_in.is_finite()
             && authorization.interval.is_finite()
@@ -111,7 +135,7 @@ async fn poll_device_login_with_backoff(
                 interval = interval.saturating_mul(2);
                 continue;
             }
-            Ok(Err(_)) => bail!("Device authorization request failed"),
+            Ok(Err(error)) => bail!("Device authorization request failed: {error}"),
             Err(_) => bail!("Device code expired; run quyan login again"),
         };
         let status = response.status();
@@ -129,7 +153,10 @@ async fn poll_device_login_with_backoff(
                 bail!("Device authorization denied; run quyan login to try again")
             }
             Some("expired_token") => bail!("Device code expired; run quyan login again"),
-            _ => bail!("Device authorization failed (HTTP {status}); run quyan login again"),
+            _ => bail!(
+                "Device authorization failed ({}); run quyan login again",
+                describe_failure(status, &body)
+            ),
         }
     }
 }
@@ -691,6 +718,34 @@ mod tests {
         .to_string()
         .contains("denied"));
         server.abort();
+    }
+
+    #[test]
+    fn server_failures_surface_protocol_detail_but_not_internal_diagnostics() {
+        let status = reqwest::StatusCode::BAD_REQUEST;
+        assert_eq!(
+            describe_failure(
+                status,
+                &json!({"error":"unauthorized_client","error_description":"Device authorization is not enabled for this client"})
+            ),
+            "HTTP 400 Bad Request: unauthorized_client (Device authorization is not enabled for this client)"
+        );
+        assert_eq!(
+            describe_failure(status, &json!({"error":"invalid_request"})),
+            "HTTP 400 Bad Request: invalid_request"
+        );
+        // Wrapped envelopes expose a localized message; their `error` field is internal.
+        assert_eq!(
+            describe_failure(
+                status,
+                &json!({"code":1002,"message":"Database operation failed","error":"Invalid `this.repository.create()` invocation"})
+            ),
+            "HTTP 400 Bad Request: Database operation failed"
+        );
+        assert_eq!(
+            describe_failure(status, &json!({"code":1002})),
+            "HTTP 400 Bad Request"
+        );
     }
 
     #[test]

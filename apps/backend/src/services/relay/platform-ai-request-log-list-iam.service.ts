@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { performance } from "node:perf_hooks";
-import { Permission, type IamPrincipal } from "@quyan/shared";
+import { Permission, RELAY_DIAGNOSTICS_WINDOW, type IamPrincipal } from "@quyan/shared";
+import { diagnosticsWindow } from "@/util/relay/relay-diagnostics-query";
 import { env } from "@/config/env";
 import { IamAuthorizationService } from "@/iam/iam-authorization.service";
 import { auditIamDecision } from "@/iam/audit/iam-audit.service";
@@ -50,7 +51,12 @@ export class PlatformAiRequestLogListIamService {
     });
     if (!parsed.success || Object.keys(rest).some((k) => !Object.prototype.hasOwnProperty.call(parsed.data, k)))
       throw new BadRequestError("Invalid AI log query", undefined, { messageKey: "errors.badRequest" });
-    return { ...parsed.data, startDate, endDate, page: parsed.data.page ?? 1, pageSize: parsed.data.pageSize ?? 20 };
+    return {
+      ...parsed.data,
+      ...diagnosticsWindow(startDate, endDate, RELAY_DIAGNOSTICS_WINDOW.liveHours),
+      page: parsed.data.page ?? 1,
+      pageSize: parsed.data.pageSize ?? 20,
+    };
   }
   private valid(row: PlatformAiLogCollectionTarget) {
     return (

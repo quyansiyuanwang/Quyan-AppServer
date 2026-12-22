@@ -1,3 +1,4 @@
+import { aiRequestLogCapacitySchema } from "@/api/schema/relay/ai-request-log.schema";
 import { AIRequestLogWriter } from "./ai-request-log-writer";
 import { relayStoredRequest } from "@/util/relay/relay-request-payload";
 import type { Request, Response } from "express";
@@ -206,6 +207,7 @@ export class AIRequestLogService {
     | "errorSummary"
     | "attempts"
     | "attemptsTruncated"
+    | "capacityDiagnostics"
     | "userId"
     | "username"
     | "relayTokenId"
@@ -244,6 +246,7 @@ export class AIRequestLogService {
         context.errorSummary ??
         (closedEarly ? "Client connection closed before completion" : statusCode >= 400 ? "Request failed" : null),
       attempts: context.attempts ? jsonInput(context.attempts) : undefined,
+      capacityDiagnostics: context.capacityDiagnostics ? jsonInput(context.capacityDiagnostics) : undefined,
       attemptsTruncated: context.attemptsTruncated ?? false,
     };
   }
@@ -337,7 +340,9 @@ export class AIRequestLogService {
     const items = rows.slice(cursor.index, cursor.index + (options.pageSize ?? AI_REQUEST_LOG_LIMITS.contentPageItems));
     const nextCursor =
       cursor.index + items.length < rows.length ? auditCursor(cursor.index + items.length, scope) : null;
+    const capacity = aiRequestLogCapacitySchema.safeParse(log.capacityDiagnostics);
     return {
+      ...(capacity.success ? { capacityDiagnostics: capacity.data } : {}),
       items,
       nextCursor,
       hasMore: Boolean(nextCursor),

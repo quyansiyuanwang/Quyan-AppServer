@@ -559,6 +559,16 @@
             i18ns.t('ServerConfigView.socAuthFrontendBaseUrlHelp')
           }}</span>
         </el-form-item>
+        <el-form-item :label="i18ns.t('ServerConfigView.socAuthAndroidAppLinkOrigin')">
+          <el-input
+            v-model="socAuthAndroidAppLinkOrigin"
+            placeholder="https://auth.example.com"
+            style="max-width: 400px"
+          />
+          <span class="form-help">{{
+            i18ns.t('ServerConfigView.socAuthAndroidAppLinkOriginHelp')
+          }}</span>
+        </el-form-item>
 
         <el-divider>{{ i18ns.t('ServerConfigView.socAuthQrLoginEnabled') }}</el-divider>
         <el-form-item :label="i18ns.t('ServerConfigView.socAuthQrLoginEnabled')">
@@ -775,6 +785,7 @@ const {
   saveSite,
   savingSocialAuth,
   socAuthFrontendBaseUrl,
+  socAuthAndroidAppLinkOrigin,
   socAuthQrLoginEnabled,
   socAuthStateTtlSeconds,
   socAuthQrLoginTtlSeconds,

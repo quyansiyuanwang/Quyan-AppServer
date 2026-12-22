@@ -121,18 +121,33 @@ export class OAuthAuthorizationRepository implements OAuthAuthorizationStore {
   async issueTokenPairFromAuthorizationCode(params: {
     authorizationCodeId: string;
     tokenPair: OAuthTokenPairCreateInput;
+    deviceName?: string;
   }): Promise<void> {
     try {
       await prisma.$transaction(async (tx) => {
-        await tx.oAuthAuthorizationCode.update({
-          where: { id: params.authorizationCodeId },
+        const claimed = await tx.oAuthAuthorizationCode.updateMany({
+          where: { id: params.authorizationCodeId, usedAt: null, status: MANAGED_STATUS.ENABLED },
           data: { usedAt: new Date() },
         });
+        if (claimed.count !== 1) throw new Error("OAuth authorization code was already consumed");
+
+        const deviceSession = params.deviceName
+          ? await tx.oAuthDeviceSession.create({
+              data: {
+                oauthClientId: params.tokenPair.oauthClientId,
+                userId: params.tokenPair.userId,
+                deviceName: params.deviceName,
+                scopes: params.tokenPair.scopes,
+                idleExpiresAt: params.tokenPair.refreshTokenExpiresAt,
+              },
+            })
+          : undefined;
 
         await tx.oAuthAccessToken.create({
           data: {
             oauthClientId: params.tokenPair.oauthClientId,
             userId: params.tokenPair.userId,
+            deviceSessionId: deviceSession?.id,
             tokenHash: params.tokenPair.accessTokenHash,
             tokenJti: params.tokenPair.accessTokenJti,
             expiresAt: params.tokenPair.accessTokenExpiresAt,
@@ -144,6 +159,7 @@ export class OAuthAuthorizationRepository implements OAuthAuthorizationStore {
           data: {
             oauthClientId: params.tokenPair.oauthClientId,
             userId: params.tokenPair.userId,
+            deviceSessionId: deviceSession?.id,
             tokenHash: params.tokenPair.refreshTokenHash,
             expiresAt: params.tokenPair.refreshTokenExpiresAt,
           },

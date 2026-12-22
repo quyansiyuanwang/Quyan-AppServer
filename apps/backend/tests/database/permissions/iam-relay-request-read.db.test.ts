@@ -11,6 +11,7 @@ import { parseIamPolicy } from "@/iam/parser/policy-parser";
 import { platformRelayRequestArn } from "@/iam/resources/platform-relay-request-resources";
 import { platformRelayChannelArn } from "@/iam/resources/platform-relay-channel-resources";
 import type { TypedRequest } from "@/types/express";
+const fixtureTime = Date.now();
 const originalMode = env.security.iamAuthorizationMode;
 const required = [
   Permission.RELAY_REQUEST_DIAGNOSTICS_READ,
@@ -144,12 +145,12 @@ beforeEach(async () => {
   secondToken = await token(foreign);
   first = (
     await prisma.relayLogicalRequest.create({
-      data: { relayTokenId: firstToken, requestId, createTime: new Date("2026-10-15T12:00:00Z") },
+      data: { relayTokenId: firstToken, requestId, createTime: new Date(fixtureTime - 90 * 60_000) },
     })
   ).id;
   second = (
     await prisma.relayLogicalRequest.create({
-      data: { relayTokenId: secondToken, requestId: randomUUID(), createTime: new Date("2026-10-15T13:00:00Z") },
+      data: { relayTokenId: secondToken, requestId: randomUUID(), createTime: new Date(fixtureTime - 30 * 60_000) },
     })
   ).id;
   channel = (await prisma.relayChannel.create({ data: { name: prefix, channelType: "openaiUpstream" } })).id;
@@ -201,6 +202,30 @@ describe("platform resource-authorized relay diagnostics", () => {
     expect(select.relayUsages).not.toHaveProperty("select.executionChannelId");
     expect(select.relayUsages).not.toHaveProperty("select.ipAddress");
   });
+  it("keeps older usage available on the compatibility list but excludes it from the live one-hour view", async () => {
+    const service = new RelayTokenService();
+    expect(await list()).toMatchObject({ total: 2 });
+    expect(await service.getRequestDiagnostics(actor, {}, request(), 1)).toMatchObject({
+      total: 1,
+      records: [{ relayTokenId: secondToken }],
+    });
+    expect(await prisma.aIRequestLog.findUnique({ where: { requestId } })).toBeNull();
+  });
+  it("scopes exact details to the requested token and keeps channel authorization separate", async () => {
+    await prisma.relayLogicalRequest.update({ where: { id: second }, data: { requestId } });
+    await grant(poolAction, platformRelayChannelArn(channel));
+    const service = new RelayTokenService();
+    const basic = await service.getRequestRouteTrace(actor, requestId, request(), firstToken, false);
+    expect(basic.attempts).toMatchObject([{ totalTokens: 12, statusCode: 200 }]);
+    expect(basic.attempts[0]?.executionChannelId).toBeUndefined();
+    expect(await service.getRequestRouteTrace(actor, requestId, request(), secondToken, false)).toMatchObject({
+      resourceArn: platformRelayRequestArn(second),
+      attempts: [],
+    });
+    await expect(service.getRequestRouteTrace(actor, requestId, request(), firstToken)).rejects.toMatchObject({
+      statusCode: 403,
+    });
+  });
   it("filters Deny before hydration, counting or pagination", async () => {
     await grant(listAction, platformRelayRequestArn(second));
     const hydrate = vi.spyOn(repo(), "hydrate");
@@ -234,7 +259,7 @@ describe("platform resource-authorized relay diagnostics", () => {
   it("honors filters and post-filter pagination for cross-account history", async () => {
     expect(await list({ outcome: "success" })).toMatchObject({ total: 1, records: [{ requestId }] });
     expect(await list({ page: 2, pageSize: 1 })).toMatchObject({ total: 2, records: [{ requestId }] });
-    expect(await list({ startDate: "2026-10-15T12:30:00Z" })).toMatchObject({
+    expect(await list({ startDate: new Date(fixtureTime - 60 * 60_000).toISOString() })).toMatchObject({
       total: 1,
       records: [{ resourceArn: platformRelayRequestArn(second) }],
     });

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { DataMaintenanceDataset } from "@/constant/data-maintenance-datasets";
+import type { DataMaintenanceOptimizeDataset } from "@/constant/data-maintenance-datasets";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/config/database";
 import { env } from "@/config/env";
@@ -78,7 +78,7 @@ async function bind(document: unknown) {
   });
 }
 const repository = PlatformMaintenanceOptimizeRepository.getInstance();
-const preview = (datasets: DataMaintenanceDataset[] = ["api_logs"]) => ({
+const preview = (datasets: DataMaintenanceOptimizeDataset[] = ["api_logs"]) => ({
   totalRows: datasets.length,
   items: datasets.map((dataset) => ({
     dataset,
@@ -92,14 +92,18 @@ const preview = (datasets: DataMaintenanceDataset[] = ["api_logs"]) => ({
 describe("maintenance optimize creation database", () => {
   it("creates a queued run with server tables, owner, status and safe display selection", async () => {
     await group();
-    const guard = (await service.prepare(["api_logs", "business_logs"], request()))!;
-    const result = await service.create(guard, preview(["api_logs", "business_logs"]), "iam-optimize-fixture");
+    const guard = (await service.prepare(["api_logs", "business_logs", "ai_request_logs"], request()))!;
+    const result = await service.create(
+      guard,
+      preview(["api_logs", "business_logs", "ai_request_logs"]),
+      "iam-optimize-fixture",
+    );
     expect(result).toMatchObject({
       operation: "optimize",
       runStatus: "queued",
       startedByUserId: actor,
-      totalCount: 2,
-      tableNames: ["api_logs", "business_logs"],
+      totalCount: 3,
+      tableNames: ["api_logs", "business_logs", "ai_request_logs"],
     });
     expect(result).not.toHaveProperty("tempObjectKey");
     expect(await prisma.dataMaintenanceRun.findUnique({ where: { id: result.id } })).toMatchObject({

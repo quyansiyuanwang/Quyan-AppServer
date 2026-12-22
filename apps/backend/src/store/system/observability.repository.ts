@@ -5,7 +5,7 @@ import {
   DATA_LIFECYCLE_DATASETS,
   DATA_MAINTENANCE_TABLES,
   type DataLifecycleDataset,
-  type DataMaintenanceDataset,
+  type DataMaintenanceOptimizeDataset,
 } from "@/constant/data-maintenance-datasets";
 export {
   DATA_LIFECYCLE_DATASETS,
@@ -327,7 +327,7 @@ export class ObservabilityRepository {
     return prisma.archiveArtifact.update({ where: { id }, data: { deletedAt: new Date() } });
   }
 
-  public async getMaintenanceTableStats(dataset: DataMaintenanceDataset) {
+  public async getMaintenanceTableStats(dataset: DataMaintenanceOptimizeDataset) {
     const tableName = DATA_MAINTENANCE_TABLES[dataset];
     const rows = await prisma.$queryRawUnsafe<
       Array<{ TABLE_ROWS: bigint | number; DATA_LENGTH: bigint | number; INDEX_LENGTH: bigint | number }>
@@ -344,7 +344,7 @@ export class ObservabilityRepository {
     };
   }
 
-  public optimizeTable(dataset: DataMaintenanceDataset) {
+  public optimizeTable(dataset: DataMaintenanceOptimizeDataset) {
     const tableName = DATA_MAINTENANCE_TABLES[dataset];
     return prisma.$queryRawUnsafe(`OPTIMIZE TABLE \`${tableName}\``);
   }

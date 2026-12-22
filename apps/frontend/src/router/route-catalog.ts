@@ -97,7 +97,6 @@ const legacyRoutePathByName: Record<string, string> = {
   relayContentSafety: '/relay/content-safety',
   relayContentSafetySystem: '/relay/content-safety/system',
   relayChannelHealth: '/relay/channel-health',
-  relayRequestDiagnostics: '/relay/request-diagnostics',
   relayAIRequestLogs: '/relay/ai-request-logs',
   relayChannelProbes: RELAY_PROBE_MANAGEMENT_PATH,
   upstreamStatus: '/relay/upstream-status',
@@ -667,18 +666,11 @@ export const routeCatalog = attachLegacyPaths([
     legacyPaths: ['/relay/channel-health'],
   },
   {
-    name: 'relayRequestDiagnostics',
-    group: 'management-ai',
-    path: '/diagnostics/requests',
-    overviewCategory: 'console-ai',
-    legacyPaths: ['/relay/request-diagnostics'],
-  },
-  {
     name: 'relayAIRequestLogs',
     group: 'management-ai',
     path: '/diagnostics/ai-request-logs',
     overviewCategory: 'console-ai',
-    legacyPaths: ['/relay/ai-request-logs'],
+    legacyPaths: ['/relay/ai-request-logs', '/diagnostics/requests', '/relay/request-diagnostics'],
   },
   {
     name: 'relayChannelProbes',

@@ -99,6 +99,7 @@ export const CONFIG_KEYS = {
   },
   SOCIAL_AUTH: {
     FRONTEND_BASE_URL: "socialAuth.frontendBaseUrl",
+    ANDROID_APP_LINK_ORIGIN: "socialAuth.androidAppLinkOrigin",
     QR_LOGIN_ENABLED: "socialAuth.qrLoginEnabled",
     STATE_TTL_SECONDS: "socialAuth.stateTtlSeconds",
     QR_LOGIN_TTL_SECONDS: "socialAuth.qrLoginTtlSeconds",

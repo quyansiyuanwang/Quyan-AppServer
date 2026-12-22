@@ -59,6 +59,14 @@
               <el-alert v-else type="success" :closable="false" class="oauth-authorize-alert">
                 {{ i18ns.t('oauthAuthorize.alreadyAuthorized') }}
               </el-alert>
+              <el-alert
+                v-if="preview.client.clientId === 'quyan-android'"
+                type="info"
+                :closable="false"
+                class="oauth-authorize-alert"
+              >
+                {{ i18ns.t('oauthAuthorize.androidReturnHint') }}
+              </el-alert>
 
               <div class="oauth-authorize-meta-card">
                 <div class="oauth-authorize-meta-item">

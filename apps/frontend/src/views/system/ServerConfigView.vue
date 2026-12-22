@@ -130,6 +130,7 @@ const relayProxyLoaded = ref(false)
 // Social Auth
 const savingSocialAuth = ref(false)
 const socAuthFrontendBaseUrl = ref('')
+const socAuthAndroidAppLinkOrigin = ref('')
 const socAuthQrLoginEnabled = ref(false)
 const socAuthStateTtlSeconds = ref(300)
 const socAuthQrLoginTtlSeconds = ref(300)
@@ -403,6 +404,7 @@ const loadSocialAuthConfig = async () => {
   try {
     const config = await configService.getSocialAuthConfig()
     socAuthFrontendBaseUrl.value = config.frontendBaseUrl
+    socAuthAndroidAppLinkOrigin.value = config.androidAppLinkOrigin ?? ''
     socAuthQrLoginEnabled.value = config.qrLoginEnabled
     socAuthStateTtlSeconds.value = config.stateTtlSeconds
     socAuthQrLoginTtlSeconds.value = config.qrLoginTtlSeconds
@@ -666,6 +668,7 @@ const saveSocialAuth = async () => {
     const currentConfig = await configService.getSocialAuthConfig()
     await configService.setSocialAuthConfig({
       frontendBaseUrl: socAuthFrontendBaseUrl.value,
+      androidAppLinkOrigin: socAuthAndroidAppLinkOrigin.value,
       qrLoginEnabled: socAuthQrLoginEnabled.value,
       stateTtlSeconds: socAuthStateTtlSeconds.value,
       qrLoginTtlSeconds: socAuthQrLoginTtlSeconds.value,
@@ -799,6 +802,7 @@ const serverConfigContext: ServerConfigContext = {
   saveSite,
   savingSocialAuth,
   socAuthFrontendBaseUrl,
+  socAuthAndroidAppLinkOrigin,
   socAuthQrLoginEnabled,
   socAuthStateTtlSeconds,
   socAuthQrLoginTtlSeconds,

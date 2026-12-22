@@ -113,6 +113,38 @@ async function main() {
   });
 
   console.log("  ✓ quyan-cli (Official CLI)");
+
+  await prisma.oAuthClient.upsert({
+    where: { clientId: SYSTEM_OAUTH_CLIENTS.ANDROID.clientId },
+    update: {
+      clientType: "public",
+      grantTypes: [...SYSTEM_OAUTH_CLIENTS.ANDROID.grantTypes],
+      reviewStatus: "approved",
+      isSystemClient: true,
+      scopes: [...SYSTEM_OAUTH_CLIENTS.ANDROID.scopes],
+    },
+    create: {
+      clientId: SYSTEM_OAUTH_CLIENTS.ANDROID.clientId,
+      name: SYSTEM_OAUTH_CLIENTS.ANDROID.name,
+      description: SYSTEM_OAUTH_CLIENTS.ANDROID.description,
+      clientType: "public",
+      clientSecretHash: null,
+      grantTypes: [...SYSTEM_OAUTH_CLIENTS.ANDROID.grantTypes],
+      redirectUris: [],
+      scopes: [...SYSTEM_OAUTH_CLIENTS.ANDROID.scopes],
+      isPkceRequired: true,
+      accessTokenLifetime: 3600,
+      refreshTokenLifetime: 604800,
+      reviewStatus: "approved",
+      isSystemClient: true,
+      userId: adminUser.id,
+      homepageUrl: null,
+      logoUrl: null,
+      policyUrl: null,
+      tosUrl: null,
+    },
+  });
+  console.log("  ✓ quyan-android (Official Android)");
   console.log("✓ 系统级 OAuth 客户端创建完成\n");
 
   console.log("===========================================");

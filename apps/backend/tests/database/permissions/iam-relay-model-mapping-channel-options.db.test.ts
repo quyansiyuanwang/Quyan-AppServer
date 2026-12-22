@@ -157,6 +157,28 @@ describe("scoped model mapping channel inspection", () => {
       await prisma.relayToken.delete({ where: { id: token.id } });
     }
   });
+  it("keeps provider-disabled channels available for repairing existing mapping scopes", async () => {
+    await prisma.relayChannel.update({ where: { id: standalone }, data: { providerServiceEnabled: false } });
+    const draft = {
+      channelId: standalone,
+      channelConfigs: [{ channelId: standalone, priority: 0 }],
+      memberTokenConfigs: [],
+      allowedModels: "",
+      failoverConfig: { maxAcceptedChannelMultiplier: null },
+      modelMappingRules: [
+        { source: "alias", target: "target", preference: "mapping-first" as const, channelIds: [standalone] },
+      ],
+      blockedAutomaticProxyPoolChannelIds: [],
+    };
+
+    await expect(
+      RelayTokenModelMappingService.getInstance().channelOptions(
+        owner,
+        { draft, selectedIds: [standalone] },
+        request(),
+      ),
+    ).resolves.toMatchObject({ items: [], total: 0 });
+  });
   it("rejects token-policy revocation after the channel projection completes", async () => {
     const catalog = RelayChannelCatalogIamService.getInstance(),
       read = catalog.withRoutingSnapshot.bind(catalog);
