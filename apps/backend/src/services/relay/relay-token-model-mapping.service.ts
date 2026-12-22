@@ -186,25 +186,31 @@ export class RelayTokenModelMappingService {
     const parsed = relayTokenModelMappingChannelOptionsBodySchema.safeParse(input);
     if (!parsed.success) throw badDraft();
     const data = parsed.data;
-    return this.withDraft(actorUserId, data.draft, request, "model-mapping-channel-options", async ({ candidates }) => {
-      if (data.selectedIds.some((id) => !candidates.has(id))) throw iamAccountDenied();
-      const search = data.search.toLowerCase();
-      const items = [...candidates.values()]
-        .filter(
-          (row) =>
-            !search ||
-            row.name.toLowerCase().includes(search) ||
-            row.id === data.search ||
-            data.selectedIds.includes(row.id),
-        )
-        .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-      return {
-        items: items.slice((data.page - 1) * data.pageSize, data.page * data.pageSize),
-        total: items.length,
-        page: data.page,
-        pageSize: data.pageSize,
-      };
-    });
+    return this.withDraft(
+      actorUserId,
+      data.draft,
+      request,
+      "model-mapping-channel-options",
+      async ({ candidates, scopeCandidates }) => {
+        if (data.selectedIds.some((id) => !scopeCandidates.has(id))) throw iamAccountDenied();
+        const search = data.search.toLowerCase();
+        const items = [...candidates.values()]
+          .filter(
+            (row) =>
+              !search ||
+              row.name.toLowerCase().includes(search) ||
+              row.id === data.search ||
+              data.selectedIds.includes(row.id),
+          )
+          .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+        return {
+          items: items.slice((data.page - 1) * data.pageSize, data.page * data.pageSize),
+          total: items.length,
+          page: data.page,
+          pageSize: data.pageSize,
+        };
+      },
+    );
   }
 
   async validateDraftScope(
@@ -295,7 +301,7 @@ export class RelayTokenModelMappingService {
                     : [],
                 )
               : [];
-            if (scopeIds.some((id) => !context.candidates.has(id))) throw iamAccountDenied();
+            if (scopeIds.some((id) => !context.scopeCandidates.has(id))) throw iamAccountDenied();
             const result = await read({ ...context, root });
             if (
               JSON.stringify(await this.repository.tokens(userId, proofTargets)) !== before ||
@@ -398,6 +404,7 @@ export class RelayTokenModelMappingService {
     type ChannelPath = Awaited<ReturnType<RelayPoolResolverService["resolveCapabilityLeafCandidates"]>>[number];
     const paths: Array<ChannelPath & { tokens: MappingToken[]; channel: { id: string; name: string } }> = [];
     const candidates = new Map<string, { id: string; name: string }>();
+    const scopeCandidates = new Map<string, { id: string; name: string }>();
     const logical = new Map(
       snapshot.sources
         .filter((row) => ["standalone", "pooled", "automatic-proxy-pool"].includes(row.channelType))
@@ -432,6 +439,20 @@ export class RelayTokenModelMappingService {
             : [],
         ),
       );
+      const visited = new Set<string>();
+      const collectScopeCandidates = (channelId: string) => {
+        if (visited.has(channelId) || blocked.has(channelId)) return;
+        visited.add(channelId);
+        const channel = logical.get(channelId),
+          node = snapshot.context.graph.get(channelId);
+        if (!channel || !node) return;
+        if (channel.providerServiceEnabled === false)
+          scopeCandidates.set(channel.id, { id: channel.id, name: channel.name });
+        if (node.channelType !== "pooled" && node.channelType !== "automatic-proxy-pool") return;
+        for (const member of node.poolMembers)
+          if (member.enabled !== false) collectScopeCandidates(member.memberChannelId);
+      };
+      roots.forEach(collectScopeCandidates);
       const channelPaths = snapshot.context.resolveCapabilityLeafCandidates
         ? await snapshot.context.resolveCapabilityLeafCandidates(roots)
         : await this.pools.resolveCapabilityLeafCandidates(roots, snapshot.context.graph);
@@ -440,12 +461,16 @@ export class RelayTokenModelMappingService {
         const visiblePath = path.routingChannelIds.map((id) => logical.get(id)).filter((row) => row !== undefined);
         const channel = visiblePath.at(-1);
         if (!channel) continue;
-        for (const row of visiblePath) candidates.set(row.id, { id: row.id, name: row.name });
+        for (const row of visiblePath) {
+          const candidate = { id: row.id, name: row.name };
+          candidates.set(row.id, candidate);
+          scopeCandidates.set(row.id, candidate);
+        }
         paths.push({ ...path, tokens, channel: { id: channel.id, name: channel.name } });
       }
     };
     await visit(root, []);
-    return { paths, candidates, modelCatalog: snapshot.context.modelCatalog };
+    return { paths, candidates, scopeCandidates, modelCatalog: snapshot.context.modelCatalog };
   }
 }
 
