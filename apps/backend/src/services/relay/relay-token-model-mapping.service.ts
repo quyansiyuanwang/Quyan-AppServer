@@ -317,7 +317,7 @@ export class RelayTokenModelMappingService {
           {
             rootIds: [
               ...new Set([
-                ...tokens.values()
+                ...[...tokens.values()]
                   .filter((token) => token.routingMode !== "composite")
                   .flatMap(rootsFor),
                 ...originalScopeRoots,

@@ -1941,6 +1941,58 @@ describe('RelayTokenManagementView', () => {
     wrapper.unmount()
   })
 
+  it('removes mapping scopes when an ordered channel is removed', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    await vm.openEditDialog(
+      createRelayTokenFixture({
+        channelConfigs: [
+          { channelId: 'channel-primary', priority: 0 },
+          { channelId: 'channel-secondary', priority: 1 },
+          { channelId: 'channel-tertiary', priority: 2 },
+        ],
+        modelMappingRules: [
+          {
+            source: 'deepseek-*',
+            target: 'deepseek-v4.1-flash',
+            channelIds: ['channel-secondary', 'channel-tertiary'],
+            preference: 'mapping-first',
+          },
+          {
+            source: 'global',
+            target: 'mapped',
+            preference: 'original-first',
+          },
+          {
+            source: 'removed-only',
+            target: 'unused',
+            channelIds: ['channel-secondary'],
+            preference: 'mapping-first',
+          },
+        ],
+      }),
+    )
+
+    vm.removeChannelConfig(1)
+    await flushPromises()
+
+    expect(vm.editForm.modelMappingRules).toEqual([
+      {
+        source: 'deepseek-*',
+        target: 'deepseek-v4.1-flash',
+        channelIds: ['channel-tertiary'],
+        preference: 'mapping-first',
+      },
+      {
+        source: 'global',
+        target: 'mapped',
+        preference: 'original-first',
+      },
+    ])
+    wrapper.unmount()
+  })
+
   it('unions channel aliases, exact own sources and saved models for ordinary and composite drafts', async () => {
     listChannelsMock.mockResolvedValue([
       {
