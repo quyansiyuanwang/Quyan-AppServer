@@ -159,6 +159,33 @@ export async function prepareRelayTokenUpdate(
       : hasRoutingUpdate
         ? await prepare.orderedChannels(data.channelId ?? source.channelId ?? undefined, data.channelConfigs)
         : null;
+  const mappingRules =
+    modelMapping.modelMappingRules === undefined ? source.modelMappingRules : modelMapping.modelMappingRules;
+  const orderedChannelIds =
+    (data.routingMode ?? source.routingMode) === "ordered"
+      ? normalizedConfig?.channelConfigs.map((config) => config.channelId)
+      : undefined;
+  if (Array.isArray(mappingRules) && orderedChannelIds) {
+    const selectedChannelIds = new Set(orderedChannelIds);
+    const filteredRules: Prisma.JsonValue[] = [];
+    for (const value of mappingRules as unknown as Prisma.JsonValue[]) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        filteredRules.push(value);
+        continue;
+      }
+      const rule = value as Prisma.JsonObject;
+      if (!Array.isArray(rule.channelIds)) {
+        filteredRules.push(value);
+        continue;
+      }
+      const channelIds = rule.channelIds.filter(
+        (channelId): channelId is string => typeof channelId === "string" && selectedChannelIds.has(channelId),
+      );
+      if (channelIds.length) filteredRules.push({ ...rule, channelIds });
+    }
+    modelMapping.modelMappingRules = filteredRules as unknown as RelayTokenUpdateInput["modelMappingRules"];
+    if (!filteredRules.length) modelMapping.modelMappingRules = null;
+  }
   const tokenValue = has("token") && data.token ? await prepare.customCredential(data.token) : undefined;
   return {
     requiresGraphLock: source.routingMode === "composite" || hasCompositeMode,
