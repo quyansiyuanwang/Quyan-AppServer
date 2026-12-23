@@ -282,6 +282,7 @@ export class RelayTokenModelMappingService {
         await hydrate(initial);
         const original = draft.editingTokenId ? tokens.get(draft.editingTokenId) : undefined;
         if (draft.editingTokenId && !original) throw iamAccountDenied();
+        const originalScopeRoots = original ? rootsFor(original) : [];
         const proofTargets = [...targets.values()],
           before = JSON.stringify([...tokens.values()].sort((a, b) => a.id.localeCompare(b.id)));
         const root = this.draftRoot(draft, original, userId);
@@ -292,7 +293,7 @@ export class RelayTokenModelMappingService {
           userId,
           request,
           async (snapshot) => {
-            const context = await this.paths(root, tokens, snapshot);
+            const context = await this.paths(root, tokens, snapshot, originalScopeRoots);
             const rawRules = root.modelMappingRules;
             const scopeIds = Array.isArray(rawRules)
               ? rawRules.flatMap((rule: unknown) =>
@@ -315,7 +316,12 @@ export class RelayTokenModelMappingService {
           },
           {
             rootIds: [
-              ...new Set([...tokens.values()].filter((token) => token.routingMode !== "composite").flatMap(rootsFor)),
+              ...new Set([
+                ...tokens.values()
+                  .filter((token) => token.routingMode !== "composite")
+                  .flatMap(rootsFor),
+                ...originalScopeRoots,
+              ]),
             ].sort(),
             includeModelCatalog: kind === "model-mapping-preview",
           },
@@ -400,7 +406,12 @@ export class RelayTokenModelMappingService {
     return root;
   }
 
-  private async paths(root: MappingToken, graph: ReadonlyMap<string, MappingToken>, snapshot: RelayCatalogSnapshot) {
+  private async paths(
+    root: MappingToken,
+    graph: ReadonlyMap<string, MappingToken>,
+    snapshot: RelayCatalogSnapshot,
+    originalScopeRoots: readonly string[] = [],
+  ) {
     type ChannelPath = Awaited<ReturnType<RelayPoolResolverService["resolveCapabilityLeafCandidates"]>>[number];
     const paths: Array<ChannelPath & { tokens: MappingToken[]; channel: { id: string; name: string } }> = [];
     const candidates = new Map<string, { id: string; name: string }>();
@@ -452,7 +463,8 @@ export class RelayTokenModelMappingService {
         for (const member of node.poolMembers)
           if (member.enabled !== false) collectScopeCandidates(member.memberChannelId);
       };
-      roots.forEach(collectScopeCandidates);
+      const scopeRoots = token.id === root.id ? [...new Set([...roots, ...originalScopeRoots])] : roots;
+      scopeRoots.forEach(collectScopeCandidates);
       const channelPaths = snapshot.context.resolveCapabilityLeafCandidates
         ? await snapshot.context.resolveCapabilityLeafCandidates(roots)
         : await this.pools.resolveCapabilityLeafCandidates(roots, snapshot.context.graph);
