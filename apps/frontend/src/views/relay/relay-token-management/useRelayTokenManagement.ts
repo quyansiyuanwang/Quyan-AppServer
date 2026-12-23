@@ -1086,6 +1086,16 @@ export const useRelayTokenManagement = () => {
     () => {
       editForm.value.channelId = editForm.value.channelConfigs[0]?.channelId || ''
       syncTokenChannelBatchAddIds()
+      if (editForm.value.routingMode !== 'ordered') return
+
+      const selectedChannelIds = new Set(
+        editForm.value.channelConfigs.map((config) => config.channelId).filter(Boolean),
+      )
+      editForm.value.modelMappingRules = editForm.value.modelMappingRules.flatMap((rule) => {
+        if (!rule.channelIds) return [rule]
+        const channelIds = rule.channelIds.filter((channelId) => selectedChannelIds.has(channelId))
+        return channelIds.length ? [{ ...rule, channelIds }] : []
+      })
     },
     { deep: true },
   )

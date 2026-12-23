@@ -179,6 +179,41 @@ describe("scoped model mapping channel inspection", () => {
       ),
     ).resolves.toMatchObject({ items: [], total: 0 });
   });
+  it("keeps an original provider-disabled route available after the draft removes it", async () => {
+    const token = await prisma.relayToken.create({
+      data: {
+        userId: owner,
+        token: "fixture-only-" + randomUUID(),
+        routingMode: "ordered",
+        channelId: standalone,
+      },
+    });
+    try {
+      await prisma.relayChannel.update({ where: { id: standalone }, data: { providerServiceEnabled: false } });
+      const draft = {
+        editingTokenId: token.id,
+        routingMode: "ordered" as const,
+        channelId: pool,
+        channelConfigs: [{ channelId: pool, priority: 0 }],
+        memberTokenConfigs: [],
+        allowedModels: "",
+        failoverConfig: { maxAcceptedChannelMultiplier: null },
+        modelMappingRules: [
+          { source: "alias", target: "target", preference: "mapping-first" as const, channelIds: [standalone] },
+        ],
+        blockedAutomaticProxyPoolChannelIds: [],
+      };
+      await expect(
+        RelayTokenModelMappingService.getInstance().channelOptions(
+          owner,
+          { draft, selectedIds: [standalone] },
+          request(),
+        ),
+      ).resolves.toMatchObject({ items: [{ id: pool }], total: 1 });
+    } finally {
+      await prisma.relayToken.delete({ where: { id: token.id } });
+    }
+  });
   it("rejects token-policy revocation after the channel projection completes", async () => {
     const catalog = RelayChannelCatalogIamService.getInstance(),
       read = catalog.withRoutingSnapshot.bind(catalog);

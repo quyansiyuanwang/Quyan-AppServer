@@ -366,7 +366,7 @@ const candidatePage = ref(1),
 const candidates = ref<{ id: string; name: string }[]>([])
 const selectedNames = ref<Record<string, string>>({})
 const activeRuleIndex = ref(0)
-// Candidate reachability depends on routes and scopes, not model text or preview policies.
+// Candidate reachability depends on routes, not mapping edits or preview policies.
 const candidateRoutingKey = computed(() => {
   const draft = props.draft
   return JSON.stringify({
@@ -383,11 +383,11 @@ const candidateRoutingKey = computed(() => {
     memberTokenConfigs:
       !draft.routingMode || draft.routingMode === 'composite' ? draft.memberTokenConfigs : [],
     blockedAutomaticProxyPoolChannelIds: draft.blockedAutomaticProxyPoolChannelIds,
-    // All rule scopes are authorized by the server, including inactive rules.
-    scopes: [...new Set(props.modelValue.flatMap((rule) => rule.channelIds || []))].sort(),
-    selectedIds: [...new Set(props.modelValue[activeRuleIndex.value]?.channelIds || [])].sort(),
   })
 })
+const candidateIdentityKey = computed(() =>
+  JSON.stringify([props.draft.editingTokenId, props.draft.targetUserId]),
+)
 type CandidateResult = Awaited<ReturnType<typeof relayTokenService.getModelMappingChannelOptions>>
 const candidateRequests = new Map<string, Promise<CandidateResult>>()
 // Cache only already-authorized suggestion pages, never a save/admission decision.
@@ -580,8 +580,28 @@ watch(
   { deep: true, flush: 'sync' },
 )
 watch(
-  () => [candidateRoutingKey.value, candidateSearch.value],
-  () => {
+  [candidateRoutingKey, candidateIdentityKey, candidateSearch, () => props.draft.routingMode],
+  (
+    [routingKey, identityKey, search, routingMode],
+    [previousRoutingKey, previousIdentityKey, previousSearch, previousRoutingMode],
+  ) => {
+    const identityChanged = identityKey !== previousIdentityKey
+    const searchChanged = search !== previousSearch
+    const routeChanged = routingKey !== previousRoutingKey
+    const orderedRouteEdit =
+      routeChanged && routingMode === 'ordered' && previousRoutingMode === 'ordered'
+    if (routeChanged || identityChanged) {
+      selectedNames.value = {}
+      ++candidateEpoch
+      candidateRequests.clear()
+      candidateCache.clear()
+      previewCache.clear()
+      candidates.value = []
+      candidateTotal.value = 0
+      candidateLoading.value = false
+      candidateError.value = ''
+    }
+    if (!identityChanged && !searchChanged && (!routeChanged || orderedRouteEdit)) return
     ++candidateSequence
     clearTimeout(candidateTimer)
     candidatePage.value = 1
@@ -593,17 +613,6 @@ watch(
     candidateTimer = setTimeout(() => void loadCandidates(), DEBOUNCE_MS)
   },
   { immediate: true, flush: 'sync' },
-)
-watch(
-  candidateRoutingKey,
-  () => {
-    selectedNames.value = {}
-    ++candidateEpoch
-    candidateRequests.clear()
-    candidateCache.clear()
-    previewCache.clear()
-  },
-  { flush: 'sync' },
 )
 onBeforeUnmount(() => {
   disposed = true

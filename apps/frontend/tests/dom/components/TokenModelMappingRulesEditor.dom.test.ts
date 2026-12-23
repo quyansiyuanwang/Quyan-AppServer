@@ -264,6 +264,39 @@ describe('token owned mapping rules', () => {
     )
   })
 
+  it('does not reload candidates for every ordered-channel edit', async () => {
+    const { editor, draft } = mountEditor()
+    await tick()
+    expect(candidatesMock).toHaveBeenCalledTimes(1)
+
+    draft.value = {
+      ...draft.value,
+      routingMode: 'ordered' as const,
+      channelId: 'channel-a',
+      channelConfigs: [{ channelId: 'channel-a', priority: 0 }],
+    }
+    await tick()
+    expect(candidatesMock).toHaveBeenCalledTimes(2)
+
+    draft.value = {
+      ...draft.value,
+      channelConfigs: [{ channelId: 'channel-b', priority: 0 }],
+    }
+    await tick()
+    expect(candidatesMock).toHaveBeenCalledTimes(2)
+
+    editor.findAllComponents(ElSelect)[1]!.vm.$emit('visible-change', true)
+    await flushPromises()
+    expect(candidatesMock).toHaveBeenCalledTimes(3)
+    expect(candidatesMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        draft: expect.objectContaining({
+          channelConfigs: [{ channelId: 'channel-b', priority: 0 }],
+        }),
+      }),
+    )
+  })
+
   it('debounces previews, sends the draft, invalidates immediately and discards stale results', async () => {
     const { editor, rules, draft } = mountEditor()
     const stale = deferred<ReturnType<typeof result>>()
