@@ -72,6 +72,62 @@ describe("token mapping lifecycle persistence", () => {
     expect(source).toEqual({ routingMode: "composite", channelId: null });
   });
 
+  it("removes mapping scopes outside the ordered channels being saved", async () => {
+    const prepare = {
+      orderedChannels: vi.fn().mockResolvedValue({
+        defaultChannelId: "current",
+        channelConfigs: [
+          { channelId: "current", priority: 0 },
+          { channelId: "also-current", priority: 1 },
+        ],
+      }),
+    } as unknown as RelayTokenUpdatePreparation;
+    const source = {
+      routingMode: "ordered",
+      channelId: "old",
+      modelMappingRules: rules as unknown as Prisma.JsonValue,
+    };
+
+    const result = await prepareRelayTokenUpdate(
+      source,
+      {
+        channelId: "current",
+        channelConfigs: [
+          { channelId: "current", priority: 0 },
+          { channelId: "also-current", priority: 1 },
+        ],
+      } as never,
+      prepare,
+    );
+
+    expect(result.update.modelMappingRules).toBeNull();
+  });
+
+  it("retains mapping scopes that still match an ordered channel", async () => {
+    const scopedRules = [{ ...rules[0]!, channelIds: ["current", "retired"] }];
+    const prepare = {
+      orderedChannels: vi.fn().mockResolvedValue({
+        defaultChannelId: "current",
+        channelConfigs: [{ channelId: "current", priority: 0 }],
+      }),
+    } as unknown as RelayTokenUpdatePreparation;
+
+    const result = await prepareRelayTokenUpdate(
+      {
+        routingMode: "ordered",
+        channelId: "retired",
+        modelMappingRules: scopedRules as unknown as Prisma.JsonValue,
+      },
+      {
+        channelId: "current",
+        channelConfigs: [{ channelId: "current", priority: 0 }],
+      } as never,
+      prepare,
+    );
+
+    expect(result.update.modelMappingRules).toEqual([{ ...scopedRules[0], channelIds: ["current"] }]);
+  });
+
   it("stores SQL NULL for cleared JSON, leaves omission untouched and never writes members", async () => {
     const update = vi.fn().mockResolvedValue({ id: "token", channelId: "channel" });
     const tx = { relayToken: { update } } as unknown as Prisma.TransactionClient;
