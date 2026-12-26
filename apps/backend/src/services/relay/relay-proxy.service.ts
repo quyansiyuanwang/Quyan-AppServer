@@ -1392,11 +1392,6 @@ export class RelayProxyService {
     const ownerToken = `${userId}:${randomUUID()}`;
     const ttlMs = slotTtlSeconds * 1000;
 
-    if (!this.redis.isRedisAvailable())
-      throw new LockBackendUnavailableError("Relay concurrency coordination backend unavailable", undefined, {
-        messageKey: "relayProxy.concurrencyBackendUnavailable",
-      });
-
     if (!enableQueue) {
       const slotKey = await this.redis.acquireSemaphoreSlot(baseKey, maxConcurrency, ownerToken, ttlMs);
       if (slotKey === null)

@@ -8,7 +8,13 @@ vi.mock("../../../src/config/redis", () => ({
   createRedisClient: createRedisClientMock,
 }));
 
+vi.mock("../../../src/services/infrastructure/ai-resource-config.service", () => ({
+  getAIResourceConfig: vi.fn(),
+  registerAIResourceSnapshotReader: vi.fn(),
+}));
+
 import { RedisService } from "../../../src/services/infrastructure/redis.service";
+import { RelayConcurrencyService } from "../../../src/services/relay/relay-concurrency.service";
 
 describe("RedisService circuit breaker", () => {
   beforeEach(() => {
@@ -183,6 +189,44 @@ describe("RedisService circuit breaker", () => {
     await expect(redisService.get("k")).resolves.toBe("normal");
     expect(redisClientMock.get).toHaveBeenCalledTimes(7);
   });
+
+  it.each([false, true])(
+    "lets relay admission probe and recover an expired Redis circuit (queue: %s)",
+    async (enableQueue) => {
+      const slotKey = "relay:concurrency:default:user-1:slot:1";
+      const redisClientMock = {
+        get: vi.fn().mockRejectedValue(new Error("fixture outage")),
+        eval: vi
+          .fn()
+          .mockResolvedValueOnce(enableQueue ? 7 : slotKey)
+          .mockResolvedValueOnce(slotKey),
+        quit: vi.fn().mockResolvedValue(undefined),
+      };
+      createRedisClientMock.mockReturnValue(redisClientMock as any);
+
+      const redisService = RedisService.getInstance();
+      const concurrency = new RelayConcurrencyService(redisService);
+      const params = {
+        userId: "user-1",
+        scope: "default" as const,
+        maxConcurrency: 1,
+        enableQueue,
+        queueTimeout: 1000,
+        slotTtlSeconds: 10,
+      };
+      for (let i = 0; i < 5; i++) await redisService.get("fixture:key");
+
+      await expect(concurrency.acquire(params)).rejects.toMatchObject({
+        messageKey: "relayProxy.concurrencyBackendUnavailable",
+      });
+      expect(redisClientMock.eval).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(30_000);
+      await expect(concurrency.acquire(params)).resolves.toMatchObject({ slotKey });
+      expect(redisClientMock.eval).toHaveBeenCalledTimes(enableQueue ? 2 : 1);
+      expect(redisService.getCircuitState()).toBe("closed");
+    },
+  );
 
   it("setIfNotExists uses NX semantics", async () => {
     const redisClientMock = {

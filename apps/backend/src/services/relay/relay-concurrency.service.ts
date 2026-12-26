@@ -62,7 +62,7 @@ export class RelayConcurrencyService {
     });
     try {
       if (signal?.aborted) throw aiAbortError();
-      if (!this.redis.isRedisAvailable()) throw unavailable();
+      // Semaphore operations enforce the circuit and allow a recovery probe after its cooldown.
       if (!enableQueue) {
         const slotKey = await this.redis.acquireSemaphoreSlot(baseKey, maxConcurrency, ownerToken, ttlMs);
         if (slotKey === null) throw unavailable();
