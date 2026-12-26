@@ -904,6 +904,7 @@ describe("RelayProxyService failover", () => {
     const { service } = createService({
       redis: {
         isRedisAvailable: vi.fn().mockReturnValue(false),
+        reserveSemaphoreQueueTicket: vi.fn().mockResolvedValue(null),
       },
     });
 

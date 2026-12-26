@@ -73,6 +73,7 @@ describe("RelayProxyService distributed concurrency", () => {
 
   it("reports an unavailable coordinator without fabricating a count", async () => {
     redis.isRedisAvailable.mockReturnValue(false);
+    redis.reserveSemaphoreQueueTicket.mockResolvedValue(null);
     const observe = vi.fn();
     const concurrency = new RelayConcurrencyService(redis as any);
     await expect(
@@ -235,6 +236,7 @@ describe("RelayProxyService distributed concurrency", () => {
 
   it("fails closed when redis is unavailable", async () => {
     redis.isRedisAvailable.mockReturnValue(false);
+    redis.reserveSemaphoreQueueTicket.mockResolvedValue(null);
 
     await expect(
       service.acquireConcurrencySlot({
